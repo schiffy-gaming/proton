@@ -2,9 +2,9 @@ import Library.System.CLI;
 import Library.System.Platform;
 import testkit.CommandLog;
 
-int main(int argc, char** argv) {
+int main(Vector<string> given) {
     try {
-        var args = CLIArgs(argc, argv);
+        var args = CLIArgs.from(given);
         var command = PathTools.basename(args.program);
         if (command == "umu-run") {
             Check.that(!FileSystem.exists(f"/proc/self/fd/{Environment.get("TEST_FD", "")}"), "private caller descriptor is closed");

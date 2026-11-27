@@ -63,7 +63,7 @@ class ProtonIntegration {
         Check.exited(ChildProcess.run("sh", ["-c", script, "proton-caller", self.program, "dev", "launch", "--seconds", "1", "--env", "TEST_VALUE=two words=value", "--env", "TEST_FD=9", "--log", wrapper], environment=self.environment, timeoutMilliseconds=10000));
         Check.that(MonotonicClock.before(deadline), "bounded launch");
         Check.equal(Path.readAll(wrapper), f"{self.development}\ntwo words=value\n", "child environment and descriptor isolation");
-        Check.that(FileSystem.removeRecursivePath(self.fixture.path("bin/umu-run")) == 0, "replace command link");
+        Check.that(FileSystem.removeRecursive(self.fixture.path("bin/umu-run")) == 0, "replace command link");
         self.fixture.write("bin/umu-run", "#!/definitely/missing/interpreter\n");
         Check.that(FileSystem.chmod(self.fixture.path("bin/umu-run"), 0o755) == 0, "failed exec fixture");
         self.run(["dev", "launch", "--seconds", "1", "--log", wrapper], false);
@@ -71,9 +71,9 @@ class ProtonIntegration {
     }
 }
 
-int main(int argc, char** argv) {
+int main(Vector<string> given) {
     try {
-        var args = CLIArgs(argc, argv);
+        var args = CLIArgs.from(given);
         ProtonIntegration(args.require(0, "Supply Proton tools"), args.require(1, "Supply command fixture")).check();
         print("PASS: Proton setup/use/restore, WineASIO, build argv, capture guard, bounded launch, descriptor isolation and failed exec"); return 0;
     } catch (string error) { print(error); return 1; }

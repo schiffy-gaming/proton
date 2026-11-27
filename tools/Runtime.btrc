@@ -1,11 +1,36 @@
 import ./Wine.btrc;
 
+/* A child's environment as the launcher hands it over: `NAME=value` entries, and the search of
+ * PATH the child's exec would make. */
+class ProtonEnvironment {
+    class bool names(string entry, string name) { return entry.length > name.length && entry.startsWith(name) && entry[name.length] == '='; }
+    class string searchPath(Vector<string> environment) {
+        var result = Environment.get("PATH", "/usr/bin:/bin");
+        if (result.isEmpty()) { result = "/usr/bin:/bin"; }
+        for entry in environment { if (ProtonEnvironment.names(entry, "PATH")) { result = entry.substring(5, entry.length - 5); } }
+        return result;
+    }
+    /* Where `executable` is for a child started in `directory`; "" when no directory of PATH holds it. */
+    class string resolve(string executable, string directory, Vector<string> environment) {
+        var working = directory.isEmpty() ? Platform.currentDirectory() : PathTools.absolute(directory);
+        if (working.isEmpty()) { return ""; }
+        if (executable.contains("/")) { return executable.startsWith("/") ? executable : PathTools.join(working, executable); }
+        for entry in Strings.split(ProtonEnvironment.searchPath(environment), ":") {
+            var base = entry.isEmpty() ? working : entry.startsWith("/") ? entry : PathTools.join(working, entry);
+            var candidate = PathTools.join(base, executable);
+            var status = FileStatus(candidate);
+            if (status.isFile() && (status.permissions() & 0o111) != 0) { return candidate; }
+        }
+        return "";
+    }
+}
+
 /* Owns a launched session until explicitly detached. All argv/environment data
  * is copied before fork; the child only uses async-signal-safe POSIX calls. */
 class ProtonChild {
     public int pid = -1;
     public ProtonChild(string executable, Vector<string> arguments, Vector<string> environment, string directory, string log) {
-        var resolved = ChildProcessExecutable.resolve(executable, directory, environment, []);
+        var resolved = ProtonEnvironment.resolve(executable, directory, environment);
         if (resolved.isEmpty()) { throw f"{executable} is missing; enter the Battle.net development shell"; }
         FileSystem.mkdirp(PathTools.dirname(log));
         var plan = protonLaunchCreate(resolved, directory, log);
@@ -16,7 +41,7 @@ class ProtonChild {
         for entry in environment {
             if (!protonLaunchAddEnv(plan, entry)) { throw "Cannot prepare Battle.net launch"; }
         }
-        int pid = protonLaunchStart(plan, ChildProcess.descriptorCloseBound());
+        int pid = protonLaunchStart(plan, protonDescriptorCloseBound());
         if (pid <= 0) { throw "Cannot execute Battle.net launcher"; }
         self.pid = pid;
     }
@@ -50,12 +75,12 @@ class ProtonRuntime {
     public ProtonRuntime(ProtonContext context) { self.context = context; }
     class void set(Vector<string> environment, string name, string value) {
         for (int i = 0; i < environment.length; i++) {
-            if (ChildProcessEnvironment.assignmentHasName(environment.get(i), name)) { environment.set(i, name + "=" + value); return; }
+            if (ProtonEnvironment.names(environment.get(i), name)) { environment.set(i, name + "=" + value); return; }
         }
         environment.push(name + "=" + value);
     }
     class string value(Vector<string> environment, string name) {
-        for entry in environment { if (ChildProcessEnvironment.assignmentHasName(entry, name)) { return entry.substring(name.length + 1, entry.length - name.length - 1); } }
+        for entry in environment { if (ProtonEnvironment.names(entry, name)) { return entry.substring(name.length + 1, entry.length - name.length - 1); } }
         return Environment.get(name, "");
     }
     public Vector<string> environment(ProtonOptions options, string trace = "quiet") {
@@ -81,8 +106,8 @@ class ProtonRuntime {
         var file = opened.value();
         while (data.length < 1048576) {
             var chunk = file.readAt(data.length, 8192);
-            if (!chunk.ok() && protonIsInterrupted(chunk.error().nativeCode())) { continue; }
-            if (chunk.kind() != FILE_READ_DATA) { break; }
+            if (chunk.isFailed() && protonIsInterrupted(chunk.error().nativeCode())) { continue; }
+            if (chunk.kind() != FS_READ_DATA) { break; }
             data.appendBytes(chunk.bytes());
         }
         return data;
@@ -120,7 +145,7 @@ class ProtonRuntime {
     }
     public void prepare() {
         var c = self.context; FileSystem.mkdirp(c.prefix());
-        var wrapper = ChildProcessExecutable.resolve("battlenet", "", [], []);
+        var wrapper = ProtonEnvironment.resolve("battlenet", "", []);
         if (!wrapper.isEmpty()) {
             var match = Regex.first("(follow_display |wine-prefix-dpi set --dpi )[0-9]+", Path.readAll(wrapper));
             if (!match.isEmpty()) { var parts = Strings.split(match, " "); c.execute("wine-prefix-dpi", ["set", "--dpi", parts.get(parts.length - 1), "--follow-display", c.prefix()]); }

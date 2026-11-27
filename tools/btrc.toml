@@ -19,6 +19,7 @@ symbols = [
     "protonLaunchCreate",
     "protonLaunchAddArg",
     "protonLaunchAddEnv",
+    "protonDescriptorCloseBound",
     "protonLaunchStart",
     "protonLaunchRelease",
     "protonPollChild",

@@ -102,9 +102,9 @@ class ProtonTools {
     }
 }
 
-int main(int argc, char** argv) {
+int main(Vector<string> given) {
     try {
-        var args = CLIArgs(argc, argv); var mode = args.command(); Vector<string> arguments = [];
+        var args = CLIArgs.from(given); var mode = args.command(); Vector<string> arguments = [];
         for (int i = 1; i < args.length; i++) { arguments.push(args.get(i)); }
         if (mode == "--help" || mode == "-h" || mode.isEmpty()) { print("Usage: proton-sge-tools dev|build|install|make [ARGUMENT...]"); return 0; }
         if (!arguments.isEmpty() && ["--help", "-h"].contains(arguments.get(0))) { ProtonTools.help(mode); return 0; }
