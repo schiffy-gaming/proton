@@ -1,6 +1,5 @@
-import Library.CLI;
-import Library.Platform;
-import Library.Timer;
+import Library.System.CLI;
+import Library.System.Platform;
 import testkit.CommandLog;
 import testkit.TestDirectory;
 
@@ -52,7 +51,7 @@ class ProtonIntegration {
         self.run(["build", "wayland", "ntdll", "wayland"]);
         var makes = CommandLog.named(CommandLog.read(self.fixture.path("commands.jsonl")), "make");
         Check.that(!makes.isEmpty(), "invoked make");
-        Check.equal(makes.get(makes.len - 1).stringify(), CommandLog.arguments(["make", "-C", self.proton, "build", "TARGETS=dlls/winewayland.drv/all dlls/ntdll/all"]).stringify(), "deduplicated build argv");
+        Check.equal(makes.get(makes.length - 1).stringify(), CommandLog.arguments(["make", "-C", self.proton, "build", "TARGETS=dlls/winewayland.drv/all dlls/ntdll/all"]).stringify(), "deduplicated build argv");
         self.run(["build", "invalid"], false);
         self.run(["dev", "grab-frames", "--mode", "full", "--count", "1", "--output-dir", self.fixture.path("frames")], false);
         self.run(["dev", "launch", "--env", "bad"], false);

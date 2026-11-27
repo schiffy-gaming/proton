@@ -19,10 +19,10 @@ class ProtonWine {
         for target in targets {
             if (!ProtonWine.targets().contains(target)) { throw f"No overlay mapping for Wine target: {target}"; }
             var module = Strings.split(target, "/").get(1);
-            var unixName = module.equals("winewayland.drv") ? "winewayland.so" : module + ".so";
-            var windowsName = module.equals("winewayland.drv") ? module : module + ".dll";
+            var unixName = module == "winewayland.drv" ? "winewayland.so" : module + ".so";
+            var windowsName = module == "winewayland.drv" ? module : module + ".dll";
             for architecture in ["64", "32"] {
-                var prefix = architecture.equals("64") ? "x86_64" : "i386";
+                var prefix = architecture == "64" ? "x86_64" : "i386";
                 result.push(WineArtifact(target, prefix + "-unix/" + unixName, "dlls/" + module + "/" + unixName, architecture));
                 result.push(WineArtifact(target, prefix + "-windows/" + windowsName, "dlls/" + module + "/" + prefix + "-windows/" + windowsName, architecture));
             }
@@ -54,7 +54,7 @@ class ProtonWine {
         FileSystem.mkdirp(c.devRoot);
         var previous = FileSystem.exists(c.saved()) ? Path.readAll(c.saved()).trim() : "";
         if (force && FileSystem.exists(destination)) { c.execute("rm", ["-rf", "--", destination]); }
-        if (!FileSystem.exists(destination) || !previous.equals(source)) {
+        if (!FileSystem.exists(destination) || previous != source) {
             FileSystem.mkdirp(PathTools.dirname(destination));
             c.execute("rsync", ["-a", "--delete", source + "/", destination + "/"]);
             c.execute("chmod", ["-R", "u+rwX", destination]);
@@ -87,7 +87,7 @@ class ProtonWine {
         if (wine.isEmpty() && (wine64.isEmpty() || wine32.isEmpty())) { throw "overlay-wine needs --wine or both --wine64 and --wine32"; }
         int copied = 0;
         for artifact in ProtonWine.artifacts(targets) {
-            var source = wine.isEmpty() ? (artifact.architecture.equals("64") ? wine64 : wine32) + "/" + artifact.buildRelative : wine + "/lib/wine/" + artifact.relative;
+            var source = wine.isEmpty() ? (artifact.architecture == "64" ? wine64 : wine32) + "/" + artifact.buildRelative : wine + "/lib/wine/" + artifact.relative;
             if (FileSystem.exists(source)) { c.copy(source, c.devTool() + "/files/lib/wine/" + artifact.relative); print("  " + artifact.relative); copied++; }
         }
         if (copied == 0) { throw "No Wine artifacts copied; check the build directories"; }
@@ -98,7 +98,7 @@ class ProtonWine {
             c.execute("git", ["-C", src, "init", "-q", "-b", "main"]);
             for key in ["user.name", "user.email"] {
                 var result = c.execute("git", ["config", "--global", key], true, false).trimmed();
-                if (result.isEmpty()) { result = key.equals("user.name") ? "Alexander Schiffhauer" : "alexander.schiffhauer@gmail.com"; }
+                if (result.isEmpty()) { result = key == "user.name" ? "Alexander Schiffhauer" : "alexander.schiffhauer@gmail.com"; }
                 c.execute("git", ["-C", src, "config", key, result]);
             }
         }
@@ -128,7 +128,7 @@ class ProtonWine {
             var build = c.build(target); var makefile = build + "/Makefile"; FileSystem.mkdirp(build);
             if (FileSystem.exists(makefile) && (configure || !Path.readAll(makefile).contains(c.source()))) { FileSystem.removeIfExists(makefile); }
             if (!FileSystem.exists(makefile)) {
-                var args = [c.source() + "/configure", "--without-x", "--disable-tests", target.equals("64") ? "--enable-win64" : "--with-wine64=" + c.build("64")];
+                var args = [c.source() + "/configure", "--without-x", "--disable-tests", target == "64" ? "--enable-win64" : "--with-wine64=" + c.build("64")];
                 c.shell(args, target, build, environment);
             }
         }

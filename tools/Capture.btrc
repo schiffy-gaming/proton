@@ -1,5 +1,4 @@
-import Library.Console;
-import Library.Math;
+import Library.System.Terminal.Console;
 import ./Runtime.btrc;
 
 class WindowGeometry {
@@ -18,7 +17,7 @@ class ProtonCapture {
     class WindowGeometry geometry(string text) {
         var position = Regex.findAll("-?[0-9]+([.][0-9]+)?", Regex.first("Position:[^\n]+", text));
         var size = Regex.findAll("[0-9]+([.][0-9]+)?", Regex.first("Geometry:[^\n]+", text));
-        if (position.len != 2 || size.len != 2) { throw "Could not parse Battle.net window geometry: " + text; }
+        if (position.length != 2 || size.length != 2) { throw "Could not parse Battle.net window geometry: " + text; }
         return WindowGeometry(Math.round(position.get(0).toFloat()), Math.round(position.get(1).toFloat()), Math.round(size.get(0).toFloat()), Math.round(size.get(1).toFloat()));
     }
     public WindowGeometry window() { var args = ProtonCapture.windowQuery(); args.push("getwindowgeometry"); args.push("%1"); return ProtonCapture.geometry(self.context.execute("kdotool", args, true).stdout()); }
@@ -28,7 +27,7 @@ class ProtonCapture {
         for chunk in Strings.split(plain, "Output:") {
             if (!Regex.matches("(^|[[:space:]])enabled([[:space:]]|$)", chunk)) { continue; }
             var values = Regex.findAll("-?[0-9]+", Regex.first("Geometry:[^\n]+", chunk));
-            if (values.len != 4) { continue; }
+            if (values.length != 4) { continue; }
             var output = WindowGeometry(values.get(0).toInt(), values.get(1).toInt(), values.get(2).toInt(), values.get(3).toInt());
             if (output.x == 0 && output.y == 0) { return output; }
             if (first == null) { first = output; }
@@ -58,13 +57,13 @@ class ProtonCapture {
         self.context.execute("dotool", [], input=actions.join("\n") + "\n"); Timer.sleepMillis(30);
     }
     class Vector<HoverPoint> points(string profile) {
-        if (profile.equals("chat")) { return [HoverPoint(.86,.14,220), HoverPoint(.86,.22,220), HoverPoint(.86,.30,220), HoverPoint(.86,.38,220), HoverPoint(.86,.46,220), HoverPoint(.86,.54,220), HoverPoint(.86,.62,220), HoverPoint(.72,.22,220)]; }
-        if (profile.equals("main")) { return [HoverPoint(.24,.24,180), HoverPoint(.42,.27,180), HoverPoint(.62,.31,180), HoverPoint(.75,.41,180), HoverPoint(.35,.58,180), HoverPoint(.55,.63,180), HoverPoint(.70,.72,180)]; }
-        if (profile.equals("battle-net")) { return [HoverPoint(.86,.18,180), HoverPoint(.86,.26,180), HoverPoint(.86,.34,180), HoverPoint(.86,.45,180), HoverPoint(.86,.56,180), HoverPoint(.30,.30,150), HoverPoint(.48,.34,150), HoverPoint(.66,.38,150), HoverPoint(.37,.61,150), HoverPoint(.58,.67,150), HoverPoint(.72,.75,150)]; }
+        if (profile == "chat") { return [HoverPoint(.86,.14,220), HoverPoint(.86,.22,220), HoverPoint(.86,.30,220), HoverPoint(.86,.38,220), HoverPoint(.86,.46,220), HoverPoint(.86,.54,220), HoverPoint(.86,.62,220), HoverPoint(.72,.22,220)]; }
+        if (profile == "main") { return [HoverPoint(.24,.24,180), HoverPoint(.42,.27,180), HoverPoint(.62,.31,180), HoverPoint(.75,.41,180), HoverPoint(.35,.58,180), HoverPoint(.55,.63,180), HoverPoint(.70,.72,180)]; }
+        if (profile == "battle-net") { return [HoverPoint(.86,.18,180), HoverPoint(.86,.26,180), HoverPoint(.86,.34,180), HoverPoint(.86,.45,180), HoverPoint(.86,.56,180), HoverPoint(.30,.30,150), HoverPoint(.48,.34,150), HoverPoint(.66,.38,150), HoverPoint(.37,.61,150), HoverPoint(.58,.67,150), HoverPoint(.72,.75,150)]; }
         throw f"Unknown hover profile: {profile}";
     }
     public void screenshot(string output, string mode) {
-        if (mode.equals("full") && !Environment.get("PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE", "").equals("1")) { throw "Full desktop capture is disabled; set PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE=1 to override"; }
+        if (mode == "full" && Environment.get("PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE", "") != "1") { throw "Full desktop capture is disabled; set PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE=1 to override"; }
         var modes = ["full", "active", "current", "cursor"]; var flags = ["-f", "-a", "-m", "-u"]; int index = modes.indexOf(mode);
         if (index < 0) { throw f"Unknown capture mode: {mode}"; }
         FileSystem.mkdirp(PathTools.dirname(output));
@@ -73,22 +72,22 @@ class ProtonCapture {
         var lock = locked.value(); var detail = "";
         for (int attempt = 0; attempt < 3; attempt++) {
             FileSystem.removeIfExists(output); var result = ChildProcess.run("spectacle", ["-b", "-n", flags.get(index), "-o", output]);
-            if (result.ok() && FileSystem.isFile(output) && FileSystem.readBytes(output).length() > 0) { lock.close(); return; }
+            if (result.ok() && FileSystem.isFile(output) && FileSystem.readBytes(output).length > 0) { lock.close(); return; }
             detail = result.stderr().isEmpty() ? result.stdout() : result.stderr(); Timer.sleepMillis(150);
         }
         lock.close(); throw f"Screenshot failed: {output}: {detail}";
     }
     public void frames(ProtonOptions options) {
         var directory = options.get("--output-dir", "/tmp/battlenet-" + options.command);
-        int count = options.number("--count", options.command.equals("hover-frames") ? 48 : 24);
-        var intervalText = options.get("--interval", options.command.equals("hover-frames") ? "0.08" : "0.15");
+        int count = options.number("--count", options.command == "hover-frames" ? 48 : 24);
+        var intervalText = options.get("--interval", options.command == "hover-frames" ? "0.08" : "0.15");
         if (!Regex.fullMatch("[0-9]+([.][0-9]+)?", intervalText)) { throw "--interval must be nonnegative"; }
         int interval = (int)(intervalText.toDouble() * 1000); var extension = options.get("--format", "jpg");
         if (!["png", "jpg"].contains(extension)) { throw "--format must be png or jpg"; }
         FileSystem.mkdirp(directory);
         for name in FileSystem.listDir(directory) { if (name.startsWith("frame-") && name.contains(".")) { FileSystem.removeIfExists(directory + "/" + name); } }
         for (int i = 0; i < count; i++) {
-            var number = f"{i}"; while (number.len() < 3) { number = "0" + number; }
+            var number = f"{i}"; while (number.length < 3) { number = "0" + number; }
             self.screenshot(directory + "/frame-" + number + "." + extension, options.get("--mode", "active"));
             if (interval > 0) { Timer.sleepMillis(interval); }
         }
@@ -112,7 +111,7 @@ class ProtonCapture {
         var log = options.get("--log", "/tmp/battlenet-" + options.command + ".wrapper.log"); var child = runtime.start(log, environment);
         try {
             Timer.sleepMillis(options.number("--delay", 8) * 1000); self.focus();
-            if (options.command.equals("capture")) { var path = options.get("--output", "/tmp/battlenet-capture.png"); self.screenshot(path, options.get("--mode", "active")); print("screenshot: " + path); }
+            if (options.command == "capture") { var path = options.get("--output", "/tmp/battlenet-capture.png"); self.screenshot(path, options.get("--mode", "active")); print("screenshot: " + path); }
             else { self.frames(options); }
         } catch (string error) { child.stop(); runtime.cleanup(environment); throw error; }
         child.stop(); runtime.cleanup(environment); runtime.collectLog(log); print("log: " + log);
@@ -120,13 +119,13 @@ class ProtonCapture {
     public void analyze(ProtonOptions options) {
         var directory = options.get("--output-dir", "/tmp/battlenet-grab-frames"); Vector<string> frames = [];
         for name in FileSystem.listDir(directory) { if (name.startsWith("frame-") && name.contains(".")) { frames.push(name); } }
-        frames = frames.sorted(); if (frames.len < 2) { throw f"Need at least two frames in {directory}"; }
-        for (int i = 1; i < frames.len; i++) {
+        frames = frames.sorted(); if (frames.length < 2) { throw f"Need at least two frames in {directory}"; }
+        for (int i = 1; i < frames.length; i++) {
             var previous = frames.get(i - 1); var current = frames.get(i);
             var result = ChildProcess.run("compare", ["-metric", "AE", directory + "/" + previous, directory + "/" + current, "null:"]);
             var value = (result.stderr().isEmpty() ? result.stdout() : result.stderr()).trim(); if (value.isEmpty()) { value = "0"; }
             if (result.code > 1) { throw "ImageMagick compare failed: " + value; }
-            if (options.flag("--all") || (!value.equals("0") && !value.equals("0.0"))) { print(previous + "->" + current + ": " + value); }
+            if (options.flag("--all") || (value != "0" && value != "0.0")) { print(previous + "->" + current + ": " + value); }
         }
     }
 }

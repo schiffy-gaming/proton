@@ -5,7 +5,7 @@ class ProtonSources {
     public ProtonSources(ProtonContext context) { self.context = context; }
     class void walk(string root, string relative, Vector<string> result) {
         for name in FileSystem.listDir(PathTools.join(root, relative)) {
-            if (name.equals(".git")) { continue; }
+            if (name == ".git") { continue; }
             var child = relative.isEmpty() ? name : relative + "/" + name;
             if (FileSystem.isDir(root + "/" + child) && !FileSystem.isSymlink(root + "/" + child)) { ProtonSources.walk(root, child, result); }
             else if (FileSystem.isFile(root + "/" + child)) { result.push(child); }
@@ -18,9 +18,9 @@ class ProtonSources {
             if (!path.endsWith(".patch")) { continue; }
             var text = Path.readAll(root + "/" + path); Vector<string> problems = [];
             var bytes = FileSystem.readBytes(root + "/" + path);
-            for (int i = 0; i < bytes.length(); i++) { if (bytes.get(i) > 127) { problems.push("non-ASCII byte"); break; } }
+            for (int i = 0; i < bytes.length; i++) { if (bytes.get(i) > 127) { problems.push("non-ASCII byte"); break; } }
             if (text.startsWith("From 0000000000000000000000000000000000000000 ")) { problems.push("placeholder From hash"); }
-            if (Strings.split(text, "Signed-off-by: Alexander Schiffhauer <alexander.schiffhauer@gmail.com>").len != 2) { problems.push("unexpected Signed-off-by count"); }
+            if (Strings.split(text, "Signed-off-by: Alexander Schiffhauer <alexander.schiffhauer@gmail.com>").length != 2) { problems.push("unexpected Signed-off-by count"); }
             if (text.contains("\r")) { problems.push("CRLF line ending"); }
             for name in ["proton-sge", "scwhine", "schwine"] { if (text.contains(name)) { problems.push("local project name in patch: " + name); } }
             for problem in problems { print(path + ": " + problem); failed = true; }
@@ -33,7 +33,7 @@ class ProtonSources {
         Vector<string> paths = []; ProtonSources.walk(packaged, "", paths);
         for options in ["tracked", "untracked"] {
             var args = ["-C", c.source(), "ls-files"];
-            if (options.equals("untracked")) { args.push("--others"); args.push("--exclude-standard"); }
+            if (options == "untracked") { args.push("--others"); args.push("--exclude-standard"); }
             for path in ProtonContext.lines(c.execute("git", args, true).stdout()) { if (!paths.contains(path)) { paths.push(path); } }
         }
         bool changed = false;

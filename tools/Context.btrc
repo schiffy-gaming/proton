@@ -1,11 +1,9 @@
-import Library.CLI;
-import Library.FileSystem;
-import Library.JSON;
-import Library.Platform;
-import Library.Process;
-import Library.Regex;
-import Library.Strings;
-import Library.Timer;
+import Library.System.CLI;
+import Library.System.FileSystem;
+import Library.System.Platform;
+import Library.System.Process;
+import Library.Core.Text.Regex;
+import Library.Core.Text.Strings;
 
 class ProtonOptions {
     public string command;
@@ -14,19 +12,19 @@ class ProtonOptions {
     public Vector<string> environment = [];
     public ProtonOptions(Vector<string> arguments) {
         self.command = arguments.isEmpty() ? "help" : arguments.get(0);
-        for (int i = 1; i < arguments.len; i++) {
+        for (int i = 1; i < arguments.length; i++) {
             var value = arguments.get(i);
-            if (value.equals("--")) { for (int rest = i + 1; rest < arguments.len; rest++) { self.positional.push(arguments.get(rest)); } break; }
+            if (value == "--") { for (int rest = i + 1; rest < arguments.length; rest++) { self.positional.push(arguments.get(rest)); } break; }
             var inlineValue = ""; bool inlineOption = value.startsWith("--") && value.contains("=");
-            if (inlineOption) { int separator = value.find("=", 0); inlineValue = value.substring(separator + 1, value.len() - separator - 1); value = value.substring(0, separator); }
+            if (inlineOption) { int separator = value.find("=", 0); inlineValue = value.substring(separator + 1, value.length - separator - 1); value = value.substring(0, separator); }
             if (["--force", "--force-configure", "--keep-running", "--focus", "--all", "--help"].contains(value)) {
                 if (inlineOption) { throw f"{value} does not take a value"; }
                 self.values.set(value, JSONValue.makeString("1"));
             } else if (value.startsWith("--")) {
                 if (!["--jobs", "--seconds", "--log", "--wine", "--wine64", "--wine32", "--trace", "--winedebug", "--env", "--delay", "--mode", "--output", "--count", "--interval", "--format", "--output-dir", "--profile"].contains(value)) { throw f"Unknown option: {value}"; }
-                if (!inlineOption && ++i >= arguments.len) { throw f"Missing value for {value}"; }
+                if (!inlineOption && ++i >= arguments.length) { throw f"Missing value for {value}"; }
                 var argument = inlineOption ? inlineValue : arguments.get(i);
-                if (value.equals("--env")) { self.environment.push(argument); }
+                if (value == "--env") { self.environment.push(argument); }
                 else { self.values.set(value, JSONValue.makeString(argument)); }
             } else { self.positional.push(value); }
         }
@@ -55,7 +53,7 @@ class ProtonContext {
         self.root = self.directory;
         var declaration = Regex.first("toolVersion[[:space:]]*=[[:space:]]*\"[^\"]+\"", Path.readAll(self.directory + "/package.nix"));
         var parts = Strings.split(declaration, "\"");
-        if (parts.len < 2) { throw "toolVersion is missing from Proton package.nix"; }
+        if (parts.length < 2) { throw "toolVersion is missing from Proton package.nix"; }
         self.version = parts.get(1); self.toolName = "proton-sge-" + self.version;
         self.home = Environment.get("HOME", "");
         if (self.home.isEmpty()) { throw "HOME is not set"; }
@@ -85,10 +83,10 @@ class ProtonContext {
         return result;
     }
     public void shell(Vector<string> arguments, string target = "64", string cwd = "", Vector<string> environment = []) {
-        var command = ProtonContext.shellCommand(arguments.get(0), arguments.slice(1, arguments.len));
+        var command = ProtonContext.shellCommand(arguments.get(0), arguments.slice(1, arguments.length));
         if (!cwd.isEmpty()) { command = "cd " + ProtonContext.quote(cwd) + " && " + command; }
-        if (target.equals("64") && Environment.get("PROTON_SGE_IN_DEV_SHELL", "").equals("1")) {
-            self.execute(arguments.get(0), arguments.slice(1, arguments.len), cwd=cwd, environment=environment);
+        if (target == "64" && Environment.get("PROTON_SGE_IN_DEV_SHELL", "") == "1") {
+            self.execute(arguments.get(0), arguments.slice(1, arguments.length), cwd=cwd, environment=environment);
         } else {
             self.execute("nix-shell", [self.directory + "/dev-shell.nix", "--argstr", "protonRoot", self.directory, "--argstr", "target", target, "--run", command], environment=environment);
         }
@@ -112,13 +110,13 @@ class ProtonContext {
     public string nixPath(string attr, bool package = true, bool evaluate = false) {
         var args = evaluate ? ["eval", "--raw", "--impure", "--expr", self.expression(attr, package)] : ["build", "--no-link", "--print-out-paths", "--impure", "--expr", self.expression(attr, package)];
         var lines = Strings.split(self.execute("nix", args, true).trimmed(), "\n");
-        if (lines.isEmpty() || lines.get(lines.len - 1).isEmpty()) { throw "Nix returned no path"; }
-        return lines.get(lines.len - 1);
+        if (lines.isEmpty() || lines.get(lines.length - 1).isEmpty()) { throw "Nix returned no path"; }
+        return lines.get(lines.length - 1);
     }
     class bool same(string left, string right) {
         if (left.isEmpty()) { return false; }
         var resolved = FileSystem.realPath(left);
-        return !resolved.isEmpty() && resolved.equals(FileSystem.realPath(right));
+        return !resolved.isEmpty() && resolved == FileSystem.realPath(right);
     }
     class bool exists(string path) { return FileSystem.exists(path) || FileSystem.isSymlink(path); }
     public void copy(string source, string destination) {
