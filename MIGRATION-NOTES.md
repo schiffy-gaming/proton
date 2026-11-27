@@ -41,9 +41,11 @@ With the Python reference compiler of the new btrc tree (btrc `a299d644c`, on ma
 
 `tools/native.h` passes `clang -std=c11 -Wall -Wextra -fsyntax-only` on macOS apart from unused-function warnings, which a header checked alone always gives.
 
+For the Linux target the same compiler ran with `--target linux-aarch64` against a scratch sysroot: symlinks to the glibc, kernel-header and libX11 store paths this Mac already holds, with cflags-only pkg-config stand-ins. That type-checks and lowers the Linux providers of the stdlib and reads the real native headers. It compiles and links nothing. All four entries transpile for Linux with no diagnostics, so `native.h` (with the new `protonDescriptorCloseBound`) parses against glibc headers.
+
 ## What was not checked
 
-- These tools only run on Linux (`/proc`, `close_range`, `setsid`). The transpile above ran for the macOS target, so the compiler read `native.h` against macOS headers. The Linux build of the tools and the C the transpiler emits were not compiled.
+- These tools only run on Linux (`/proc`, `close_range`, `setsid`). The C the transpiler emits was not compiled for Linux.
 - No test was run. `unit-tools` runs the integration test that covers the launch path changed here: the `PATH` lookup, the failed exec and the closed descriptor.
 - `Platform.programName()` now supplies `CLIArgs.program`. On Linux it reads `argv[0]` from `/proc/self/cmdline`, which is what `CommandFixture` needs to tell `umu-run` from the other names it is linked under. That was read in the stdlib source and not run.
 
