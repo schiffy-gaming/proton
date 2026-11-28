@@ -3,7 +3,6 @@ import Library.System.FileSystem;
 import Library.System.Platform;
 import Library.System.Process;
 import Library.Core.Text.Regex;
-import Library.Core.Text.Strings;
 
 class ProtonOptions {
     public string command;

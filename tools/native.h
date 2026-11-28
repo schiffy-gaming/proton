@@ -7,7 +7,6 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -113,15 +112,6 @@ static inline int protonMoveAboveStderr(int *fd) {
     close(*fd);
     *fd = moved;
     return 0;
-}
-
-/* One past the highest descriptor the process can hold, for the loop that closes them when
- * close_range is missing. -1 when the limit is unbounded or cannot be read. */
-static inline int protonDescriptorCloseBound(void) {
-    struct rlimit limit;
-    if (getrlimit(RLIMIT_NOFILE, &limit) != 0) return -1;
-    if (limit.rlim_max == RLIM_INFINITY || limit.rlim_max < 3 || limit.rlim_max > 1048576) return -1;
-    return (int)limit.rlim_max;
 }
 
 static inline int protonCloseDescriptorsExcept(int upperBound, int keepFd) {
