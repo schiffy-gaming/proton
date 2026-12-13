@@ -1,4 +1,4 @@
-# proton-sge - GE-Proton11-12 plus three small Wine bug fixes.
+# proton - GE-Proton11-12 plus three small Wine bug fixes.
 #
 # Builds the exact Wine revision GE-Proton11-12 uses, applies GE's complete
 # wine-hotfixes set in protonprep order (the shipped tarball's wineserver
@@ -7,7 +7,7 @@
 # are rebuilt and overlaid, each as its matched PE/Unix pair: ntdll, win32u and
 # winewayland.drv. Everything else, DXVK included, is GE's own binary.
 #
-# Patches live under ./patches/<topic>/, one subfolder per upstreamable topic.
+# Patches live under resources/patches/<topic>/, one subfolder per upstreamable topic.
 # The default package applies the explicit activePatchSeries list below, not a
 # broad glob. Patch files are in `git format-patch -s` style (Wine upstream
 # convention), so their 0001/0002 names are series-local commit order only.
@@ -60,8 +60,8 @@ let
   toolVersion = "GE-Proton11-12";
   # GE's patch order, also read by tests/ge-sequence; the file's comment lines stay out of the build's script
   geSequence = pkgs.lib.concatStringsSep "\n" (pkgs.lib.filter (line: !pkgs.lib.hasPrefix "#" line)
-    (pkgs.lib.splitString "\n" (pkgs.lib.removeSuffix "\n" (builtins.readFile ./ge-sequence.sh))));
-  toolName    = "proton-sge-${toolVersion}";
+    (pkgs.lib.splitString "\n" (pkgs.lib.removeSuffix "\n" (builtins.readFile ../resources/ge-sequence.sh))));
+  toolName    = "proton-${toolVersion}";
 
   # false ships the pristine GE tarball (plus WineASIO) under the same tool
   # name, skipping the Wine/DXVK rebuilds entirely — for A/B verification of
@@ -94,19 +94,19 @@ let
   };
 
   activePatchSeries = [
-    ./patches/wine-wayland-layered-windows/0001-winewayland.drv-Fix-layered-surface-alpha-uploads.patch
-    ./patches/ntdll-delay-load/0001-ntdll-Make-the-delay-load-IAT-writable-before-patchi.patch
-    ./patches/win32u-load-driver-deadlock/0001-win32u-Bound-the-desktop-driver-readiness-wait.patch
+    ../resources/patches/wine-wayland-layered-windows/0001-winewayland.drv-Fix-layered-surface-alpha-uploads.patch
+    ../resources/patches/ntdll-delay-load/0001-ntdll-Make-the-delay-load-IAT-writable-before-patchi.patch
+    ../resources/patches/win32u-load-driver-deadlock/0001-win32u-Bound-the-desktop-driver-readiness-wait.patch
   ];
 
   applyActivePatchSeries = pkgs.lib.concatMapStringsSep "\n" (patchFile: ''
-      echo "proton-sge: applying ${patchFile}"
+      echo "proton: applying ${patchFile}"
       patch -p1 < ${patchFile}
   '') activePatchSeries;
 
   # -- Source: Valve wine + GE wayland patches + active cleanup series -------
-  wine-proton-sge-src = stdenv.mkDerivation {
-    pname = "wine-proton-sge-src";
+  wine-proton-src = stdenv.mkDerivation {
+    pname = "wine-proton-src";
     version = toolVersion;
 
     src = fetchgit {
@@ -170,10 +170,10 @@ let
   };
 
   # -- Build: configure wine and build only artifacts touched by active patches
-  wine-proton-sge = stdenv_32bit.mkDerivation {
-    pname = "wine-proton-sge";
+  wine-proton = stdenv_32bit.mkDerivation {
+    pname = "wine-proton";
     version = toolVersion;
-    src = wine-proton-sge-src;
+    src = wine-proton-src;
 
     nativeBuildInputs = with pkgs; [
       autoconf automake bison flex perl python3 pkg-config
@@ -334,15 +334,15 @@ in stdenv.mkDerivation {
     # Overlay our patched binaries on top of the GE-Proton tarball.
     copy_patched() {
       local rel="$1"
-      if [ ! -e "${wine-proton-sge}/lib/wine/$rel" ]; then
-        echo "missing patched artifact from wine-proton-sge: $rel" >&2
+      if [ ! -e "${wine-proton}/lib/wine/$rel" ]; then
+        echo "missing patched artifact from wine-proton: $rel" >&2
         return 1
       fi
       if [ ! -e "$out/files/lib/wine/$rel" ]; then
         echo "GE-Proton tarball does not contain expected artifact: $rel" >&2
         return 1
       fi
-      cp "${wine-proton-sge}/lib/wine/$rel" "$out/files/lib/wine/$rel"
+      cp "${wine-proton}/lib/wine/$rel" "$out/files/lib/wine/$rel"
     }
 
     copy_patched x86_64-unix/winewayland.so
@@ -378,7 +378,7 @@ in stdenv.mkDerivation {
     "${toolName}"
     {
       "install_path" "."
-      "display_name" "proton-sge ${toolVersion} (Wayland)"
+      "display_name" "proton ${toolVersion} (Wayland)"
       "from_oslist"  "windows"
       "to_oslist"    "linux"
     }
@@ -396,7 +396,7 @@ EOF
   };
 
   passthru = {
-    wineSource = wine-proton-sge-src;
-    wineArtifacts = wine-proton-sge;
+    wineSource = wine-proton-src;
+    wineArtifacts = wine-proton;
   };
 }

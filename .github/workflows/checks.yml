@@ -11,10 +11,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # What the owner's machines already passed for this exact commit (`ci-local`, ci/local.json). Building the
+  # What the owner's machines already passed for this exact commit (`btrci`, .github/ci/local.json). Building the
   # tool (`build` in the table) takes a Wine build and is done there only; its status is where a commit shows it.
   local:
-    uses: schiffy91/ci-local/.github/workflows/local-passes.yml@46bebec22a3affc1be02f115640488afdbbcf31a
+    uses: btr-apps/btrci/.github/workflows/local-passes.yml@46bebec22a3affc1be02f115640488afdbbcf31a
     permissions:
       statuses: read
 
@@ -30,4 +30,4 @@ jobs:
         run: nix flake check --no-build
       - name: unit checks
         if: ${{ !contains(fromJSON(needs.local.outputs.passed), 'local/linux-x86_64/unit') }}
-        run: ci/checks.sh unit
+        run: .github/ci/checks.sh unit

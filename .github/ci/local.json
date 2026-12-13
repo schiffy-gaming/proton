@@ -6,11 +6,11 @@
     },
     "unit": {
       "platform": "linux-x86_64",
-      "run": "ci/checks.sh unit"
+      "run": ".github/ci/checks.sh unit"
     },
     "build": {
       "platform": "linux-x86_64",
-      "run": "nix build --no-link .#proton-sge .#tools"
+      "run": "nix build --no-link .#proton .#tools"
     }
   }
 }

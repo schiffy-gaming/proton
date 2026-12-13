@@ -12,7 +12,7 @@ int main(Vector<string> given) {
             Check.that(output.writeLine(Environment.get("PROTONPATH", "")) && output.writeLine(Environment.get("TEST_VALUE", "")) && output.flush(), "publish launcher environment");
             Timer.sleepMillis(20000); return 0;
         }
-        Check.that(command == "nix" || command == "make", "known Proton fixture command");
+        Check.that(command == "nix" || command == "proton-dev", "known Proton fixture command");
         var record = [command]; for argument in args.values { record.push(argument); }
         CommandLog.append(Environment.get("COMMAND_LOG", ""), record);
         if (command == "nix") { print(Environment.get("ASIO", "")); }

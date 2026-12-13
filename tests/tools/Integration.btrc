@@ -16,19 +16,19 @@ class ProtonIntegration {
         self.fixture = TestDirectory("proton-tools"); self.program = program;
         self.config = self.fixture.path("repo with spaces");
         self.proton = self.config;
-        self.fixture.write("repo with spaces/package.nix", "let toolVersion = \"test\"; in {}");
+        self.fixture.write("repo with spaces/nix/package.nix", "let toolVersion = \"test\"; in {}");
         var tools = self.fixture.path("home/.local/share/Steam/compatibilitytools.d");
         Check.that(FileSystem.mkdirp(tools) == 0 && FileSystem.mkdirp(self.fixture.path("store/files")) == 0, "Proton directories");
-        self.fixture.write("store/compatibilitytool.vdf", "\"display_name\" \"proton-sge test (Wayland SNI)\"");
-        self.active = PathTools.join(tools, "proton-sge-test"); self.development = PathTools.join(tools, "proton-sge-test-dev");
+        self.fixture.write("store/compatibilitytool.vdf", "\"display_name\" \"proton test (Wayland SNI)\"");
+        self.active = PathTools.join(tools, "proton-test"); self.development = PathTools.join(tools, "proton-test-dev");
         Check.that(FileSystem.symlink(self.fixture.path("store"), self.active) == 0, "active store link");
         self.fixture.write("wineasio/lib/wine/x86_64-windows/wineasio64.dll", "wineasio64.dll");
         self.fixture.write("wineasio/lib/wine/x86_64-unix/wineasio64.dll.so", "wineasio64.dll.so");
         for name in ["wineasio32.dll", "wineasio32.dll.so"] { self.fixture.write(f"extra files/{name}", name); }
         Check.that(FileSystem.mkdirp(self.fixture.path("bin")) == 0, "command fixture directory");
-        for name in ["nix", "make", "umu-run"] { Check.that(FileSystem.symlink(command, self.fixture.path(f"bin/{name}")) == 0, "install command fixture"); }
+        for name in ["nix", "proton-dev", "umu-run"] { Check.that(FileSystem.symlink(command, self.fixture.path(f"bin/{name}")) == 0, "install command fixture"); }
         self.fixture.write("home/Games/Battle.net/prefix/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe", "");
-        self.environment = [f"HOME={self.fixture.path("home")}", f"PROTON_SGE_ROOT={self.config}", f"PROTON_SGE_EXTRA_FILES={self.fixture.path("extra files")}", "PROTON_SGE_IN_DEV_SHELL=1", f"COMMAND_LOG={self.fixture.path("commands.jsonl")}", f"ASIO={self.fixture.path("wineasio")}", f"PATH={self.fixture.path("bin")}:{Environment.get("PATH", "")}"];
+        self.environment = [f"HOME={self.fixture.path("home")}", f"PROTON_ROOT={self.config}", f"PROTON_EXTRA_FILES={self.fixture.path("extra files")}", "PROTON_IN_DEV_SHELL=1", f"COMMAND_LOG={self.fixture.path("commands.jsonl")}", f"ASIO={self.fixture.path("wineasio")}", f"PATH={self.fixture.path("bin")}:{Environment.get("PATH", "")}"];
     }
 
     private void run(Vector<string> arguments, bool success = true) {
@@ -41,17 +41,17 @@ class ProtonIntegration {
     public void check() {
         self.run(["dev", "status"]); self.target(self.fixture.path("store"));
         self.run(["dev", "setup"]);
-        Check.that(Path.readAll(PathTools.join(self.development, "compatibilitytool.vdf")).contains("proton-sge DEV test"), "development tool name");
+        Check.that(Path.readAll(PathTools.join(self.development, "compatibilitytool.vdf")).contains("proton DEV test"), "development tool name");
         Check.that(FileSystem.isFile(PathTools.join(self.development, "files/lib/wine/i386-unix/wineasio32.dll.so")) != 0, "WineASIO installation");
         self.run(["dev", "use"]); self.target(self.development);
         self.run(["dev", "restore"]); self.target(self.fixture.path("store"));
         self.run(["install", "store", self.fixture.path("store")]);
-        Check.equal(Path.readAll(PathTools.join(self.proton, "src/.store-target")).trim(), self.fixture.path("store"), "remember store target");
+        Check.equal(Path.readAll(PathTools.join(self.proton, "build/.store-target")).trim(), self.fixture.path("store"), "remember store target");
         self.run(["install", "store", self.fixture.path("missing")], false); self.target(self.fixture.path("store"));
         self.run(["build", "wayland", "ntdll", "wayland"]);
-        var makes = CommandLog.named(CommandLog.read(self.fixture.path("commands.jsonl")), "make");
-        Check.that(!makes.isEmpty(), "invoked make");
-        Check.equal(makes.get(makes.length - 1).stringify(), CommandLog.arguments(["make", "-C", self.proton, "build", "TARGETS=dlls/winewayland.drv/all dlls/ntdll/all"]).stringify(), "deduplicated build argv");
+        var builds = CommandLog.named(CommandLog.read(self.fixture.path("commands.jsonl")), "proton-dev");
+        Check.that(!builds.isEmpty(), "invoked proton-dev");
+        Check.equal(builds.get(builds.length - 1).stringify(), CommandLog.arguments(["proton-dev", "build-wine", "dlls/winewayland.drv/all", "dlls/ntdll/all"]).stringify(), "deduplicated build argv");
         self.run(["build", "invalid"], false);
         self.run(["dev", "grab-frames", "--mode", "full", "--count", "1", "--output-dir", self.fixture.path("frames")], false);
         self.run(["dev", "launch", "--env", "bad"], false);

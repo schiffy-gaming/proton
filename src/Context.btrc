@@ -46,17 +46,17 @@ class ProtonContext {
     public string home;
     public string devRoot;
     public ProtonContext() {
-        // This repository: where package.nix, the patches and the flake are. The tools are run from it.
-        self.directory = PathTools.absolute(Environment.get("PROTON_SGE_ROOT", Platform.currentDirectory()));
-        if (!FileSystem.exists(self.directory + "/package.nix")) { throw f"{self.directory} is not a proton-sge checkout: run from one, or set PROTON_SGE_ROOT"; }
+        // This repository: where nix/package.nix, the patches and the flake are. The tools are run from it.
+        self.directory = PathTools.absolute(Environment.get("PROTON_ROOT", Platform.currentDirectory()));
+        if (!FileSystem.exists(self.directory + "/nix/package.nix")) { throw f"{self.directory} is not a proton checkout: run from one, or set PROTON_ROOT"; }
         self.root = self.directory;
-        var declaration = Regex.first("toolVersion[[:space:]]*=[[:space:]]*\"[^\"]+\"", Path.readAll(self.directory + "/package.nix"));
+        var declaration = Regex.first("toolVersion[[:space:]]*=[[:space:]]*\"[^\"]+\"", Path.readAll(self.directory + "/nix/package.nix"));
         var parts = Strings.split(declaration, "\"");
-        if (parts.length < 2) { throw "toolVersion is missing from Proton package.nix"; }
-        self.version = parts.get(1); self.toolName = "proton-sge-" + self.version;
+        if (parts.length < 2) { throw "toolVersion is missing from nix/package.nix"; }
+        self.version = parts.get(1); self.toolName = "proton-" + self.version;
         self.home = Environment.get("HOME", "");
         if (self.home.isEmpty()) { throw "HOME is not set"; }
-        self.devRoot = Environment.get("PROTON_SGE_DEV_ROOT", self.directory + "/src");
+        self.devRoot = Environment.get("PROTON_DEV_ROOT", self.directory + "/build");
     }
     public string tool() { return self.home + "/.local/share/Steam/compatibilitytools.d/" + self.toolName; }
     public string devTool() { return self.tool() + "-dev"; }
@@ -84,24 +84,24 @@ class ProtonContext {
     public void shell(Vector<string> arguments, string target = "64", string cwd = "", Vector<string> environment = []) {
         var command = ProtonContext.shellCommand(arguments.get(0), arguments.slice(1, arguments.length));
         if (!cwd.isEmpty()) { command = "cd " + ProtonContext.quote(cwd) + " && " + command; }
-        if (target == "64" && Environment.get("PROTON_SGE_IN_DEV_SHELL", "") == "1") {
+        if (target == "64" && Environment.get("PROTON_IN_DEV_SHELL", "") == "1") {
             self.execute(arguments.get(0), arguments.slice(1, arguments.length), cwd=cwd, environment=environment);
         } else {
-            self.execute("nix-shell", [self.directory + "/dev-shell.nix", "--argstr", "protonRoot", self.directory, "--argstr", "target", target, "--run", command], environment=environment);
+            self.execute("nix-shell", [self.directory + "/nix/dev-shell.nix", "--argstr", "protonRoot", self.directory, "--argstr", "target", target, "--run", command], environment=environment);
         }
     }
     // The directory with the 32-bit WineASIO files, which this repository does not hold: the package takes it as
     // `extraFiles`, and a development tool is given it here.
     public string extraFiles() {
-        var directory = Environment.get("PROTON_SGE_EXTRA_FILES", "");
-        if (directory.isEmpty()) { throw "Set PROTON_SGE_EXTRA_FILES to the directory with wineasio32.dll and wineasio32.dll.so"; }
+        var directory = Environment.get("PROTON_EXTRA_FILES", "");
+        if (directory.isEmpty()) { throw "Set PROTON_EXTRA_FILES to the directory with wineasio32.dll and wineasio32.dll.so"; }
         return PathTools.absolute(directory);
     }
     public string expression(string attr, bool package = true) {
         var quotedRoot = JSONValue.makeString("git+file://" + self.root).stringify();
         var result = "let flake = builtins.getFlake " + quotedRoot + "; pkgs = import flake.inputs.nixpkgs { system = \"x86_64-linux\"; config.allowUnfree = true; }; in ";
         if (package) {
-            result = result + "(pkgs.callPackage (builtins.toPath " + JSONValue.makeString(self.directory + "/package.nix").stringify() + ") { inherit (pkgs) makeWrapper rsync unzip; })";
+            result = result + "(pkgs.callPackage (builtins.toPath " + JSONValue.makeString(self.directory + "/nix/package.nix").stringify() + ") { inherit (pkgs) makeWrapper rsync unzip; })";
             return attr.isEmpty() ? result : result + "." + attr;
         }
         return result + "pkgs." + attr;

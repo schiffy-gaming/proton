@@ -12,7 +12,7 @@ class ProtonSources {
         }
     }
     public void patchLint() {
-        var root = self.context.directory + "/patches";
+        var root = self.context.directory + "/resources/patches";
         Vector<string> paths = []; ProtonSources.walk(root, "", paths); bool failed = false;
         for path in paths.sorted() {
             if (!path.endsWith(".patch")) { continue; }
@@ -22,7 +22,7 @@ class ProtonSources {
             if (text.startsWith("From 0000000000000000000000000000000000000000 ")) { problems.push("placeholder From hash"); }
             if (Strings.split(text, "Signed-off-by: Alexander Schiffhauer <alexander.schiffhauer@gmail.com>").length != 2) { problems.push("unexpected Signed-off-by count"); }
             if (text.contains("\r")) { problems.push("CRLF line ending"); }
-            for name in ["proton-sge", "scwhine", "schwine"] { if (text.contains(name)) { problems.push("local project name in patch: " + name); } }
+            for name in ["scwhine", "schwine"] { if (text.contains(name)) { problems.push("local project name in patch: " + name); } }
             for problem in problems { print(path + ": " + problem); failed = true; }
         }
         if (failed) { throw "Patch lint failed"; } print("patch lint passed");

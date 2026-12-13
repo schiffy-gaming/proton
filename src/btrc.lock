@@ -1,0 +1,1 @@
+{"manifest-hash":"f19f2f40b7a92df1247bda0e4082a4a93d3cacfae0c2ed18a6f242e1f813a340","packages":[{"dependencies":{},"manifest-hash":"86f92ea459cd9e9c271e70dd718f0839a315a7b0dd95c58c4d14acb6545086fa","name":"proton_tools","source":{"path":"."}}],"root":"proton_tools","schema":3}

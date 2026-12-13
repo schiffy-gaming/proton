@@ -1,9 +1,57 @@
 manifest-version = 1
 
-# The tests import btrc's testkit (Check, Lab, ...) as a package. It is not in this repository: `make` links
-# it at tests/testkit from the btrc input, and a Nix build places it there.
+# The tests import btrc's testkit (Check, Lab, ...) as a package. It is not in this repository:
+# `btrc-build task testkit` links it at tests/testkit from the btrc input, and a Nix build places it there.
 [package]
 name = "testkit_consumer"
 
 [dependencies]
 testkit = { path = "tests/testkit" }
+
+[task.testkit]
+description = "Link btrc's testkit at tests/testkit from the btrc that flake.lock names"
+cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')\" tests/testkit"]
+
+[task.lint]
+description = "Evaluate the flake without building"
+cmd = ["nix", "flake", "check", "--no-build"]
+
+[task.unit]
+description = "Tool contract tests, PDB fixtures, and GE patch-order check"
+cmd = [".github/ci/checks.sh", "unit"]
+
+[task.package]
+description = "Build the Steam compatibility tool and the dev tools"
+cmd = ["nix", "build", "--no-link", "--print-out-paths", ".#proton", ".#tools"]
+
+[task.shell]
+description = "Enter the Wine dev shell"
+cmd = ["nix-shell", "nix/dev-shell.nix"]
+
+[task.setup]
+description = "Create the dev compat tool, point Steam at it, seed build/wine and configure 64- and 32-bit trees"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-dev setup && proton-dev use && proton-dev setup-wine"]
+
+[task.wayland]
+description = "Rebuild and overlay winewayland.drv"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-build wayland"]
+
+[task.ntdll]
+description = "Rebuild and overlay ntdll"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-build ntdll"]
+
+[task.win32u]
+description = "Rebuild and overlay win32u"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-build win32u"]
+
+[task.restore]
+description = "Point Steam back at the packaged tool"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-dev restore"]
+
+[task.check-patches]
+description = "Verify the Wine patches apply, and check their mailbox metadata"
+cmd = ["nix-shell", "nix/dev-shell.nix", "--run", "proton-dev check-patches && proton-dev patch-lint"]
+
+[task.wine-format-patch]
+description = "Export the last commit of build/wine to build/patches"
+cmd = ["git", "-C", "build/wine", "format-patch", "-s", "-o", "../patches", "-1", "HEAD"]

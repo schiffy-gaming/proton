@@ -1,8 +1,8 @@
 manifest-version = 1
 
 [package]
-name = "proton_sge_tools_tests"
+name = "proton_tools_tests"
 
 [dependencies]
 testkit = { path = "../testkit" }
-proton = { path = "../../tools" }
+proton = { path = "../../src" }

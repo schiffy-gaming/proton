@@ -6,11 +6,10 @@ class ProtonTools {
     public ProtonContext context;
     public ProtonTools(ProtonContext context) { self.context = context; }
     class void help(string tool) {
-        if (tool == "build") { print("Usage: proton-sge-build [changed|all|package|wayland|ntdll|win32u|TARGET...]"); }
-        else if (tool == "install") { print("Usage: proton-sge-install [dev|store PATH|production|restore|status]"); }
-        else if (tool == "make") { print("Usage: proton-sge-make [MAKE_ARGUMENT...]"); }
+        if (tool == "build") { print("Usage: proton-build [changed|all|package|wayland|ntdll|win32u|TARGET...]"); }
+        else if (tool == "install") { print("Usage: proton-install [dev|store PATH|production|restore|status]"); }
         else {
-            print("Usage: proton-sge-dev COMMAND [OPTIONS]\n"
+            print("Usage: proton-dev COMMAND [OPTIONS]\n"
                 "  setup [--force] | use | restore | status | configure [--keep-running]\n"
                 "  check-patches | patch-lint | source-drift | reset-source-drift\n"
                 "  setup-wine [--force] [--force-configure]\n"
@@ -24,9 +23,10 @@ class ProtonTools {
                 "  focus | analyze-frames [--output-dir DIR] [--all]");
         }
     }
-    public void make(Vector<string> arguments) {
-        var args = ["make", "-C", self.context.directory]; for argument in arguments { args.push(argument); }
-        self.context.shell(args, environment=["PROTON_SGE_QUIET_SHELL=1"]);
+    // Builds Wine targets in the dev shell and overlays them onto the development tool.
+    public void buildWine(Vector<string> targets) {
+        var args = ["proton-dev", "build-wine"]; for target in targets { args.push(target); }
+        self.context.shell(args, environment=["PROTON_QUIET_SHELL=1"]);
     }
     class string target(string name) {
         if (name == "wayland") { return "dlls/winewayland.drv/all"; }
@@ -44,7 +44,7 @@ class ProtonTools {
     }
     public void build(Vector<string> arguments) {
         var mode = arguments.isEmpty() ? "changed" : arguments.get(0);
-        if (mode == "all") { self.make(["build-all"]); return; }
+        if (mode == "all") { self.buildWine(ProtonWine.targets()); return; }
         if (mode == "package") { print(self.context.nixPath("")); return; }
         Vector<string> targets = [];
         if (mode == "changed") {
@@ -54,7 +54,7 @@ class ProtonTools {
             }
         } else { for name in arguments { var target = ProtonTools.target(name); if (!targets.contains(target)) { targets.push(target); } } }
         if (targets.isEmpty()) { print("no Wine source diffs detected"); }
-        else { self.make(["build", "TARGETS=" + targets.join(" ")]); }
+        else { self.buildWine(targets); }
     }
     public void install(Vector<string> arguments) {
         var mode = arguments.isEmpty() ? "dev" : arguments.get(0); var wine = ProtonWine(self.context);
@@ -63,7 +63,7 @@ class ProtonTools {
         else if (mode == "status") { wine.status(); }
         else if (mode == "production" || mode == "system") { self.context.execute("nixosctl", ["update"]); }
         else if (mode == "store") {
-            if (arguments.length != 2 || !FileSystem.isDir(arguments.get(1) + "/files")) { throw "store mode needs a built proton-sge store path"; }
+            if (arguments.length != 2 || !FileSystem.isDir(arguments.get(1) + "/files")) { throw "store mode needs a built proton store path"; }
             var target = PathTools.absolute(arguments.get(1)); self.context.link(target); FileSystem.mkdirp(self.context.devRoot); Path.writeAll(self.context.saved(), target + "\n");
         } else { throw f"Unknown installation mode: {mode}"; }
     }
@@ -106,14 +106,13 @@ int main(Vector<string> given) {
     try {
         var args = CLIArgs.from(given); var mode = args.command(); Vector<string> arguments = [];
         for (int i = 1; i < args.length; i++) { arguments.push(args.get(i)); }
-        if (mode == "--help" || mode == "-h" || mode.isEmpty()) { print("Usage: proton-sge-tools dev|build|install|make [ARGUMENT...]"); return 0; }
+        if (mode == "--help" || mode == "-h" || mode.isEmpty()) { print("Usage: proton-tools dev|build|install [ARGUMENT...]"); return 0; }
         if (!arguments.isEmpty() && ["--help", "-h"].contains(arguments.get(0))) { ProtonTools.help(mode); return 0; }
         var tools = ProtonTools(ProtonContext());
         if (mode == "dev") { tools.dev(arguments); }
         else if (mode == "build") { tools.build(arguments); }
         else if (mode == "install") { tools.install(arguments); }
-        else if (mode == "make") { tools.make(arguments); }
         else { throw f"Unknown tool: {mode}"; }
         return 0;
-    } catch (string error) { Console.error(f"proton-sge: {error}"); return 1; }
+    } catch (string error) { Console.error(f"proton: {error}"); return 1; }
 }

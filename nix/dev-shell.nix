@@ -1,31 +1,30 @@
-{ pkgs ? import (builtins.getFlake "git+file://${toString ./.}").inputs.nixpkgs {
+{ pkgs ? import (builtins.getFlake "git+file://${toString ./..}").inputs.nixpkgs {
     system = "x86_64-linux";
     config.allowUnfree = true;
   }
 , target ? "64"
-, protonRoot ? toString ./.
+, protonRoot ? toString ./..
 }:
 
 let
   shellHook = ''
-    export PROTON_SGE_IN_DEV_SHELL=1
-    export PROTON_SGE_ROOT="${protonRoot}"
-    export PROTON_SGE_DEV_ROOT="${protonRoot}/src"
-    export PROTON_SGE_WINE_SRC="$PROTON_SGE_DEV_ROOT/wine"
-    export PROTON_SGE_WINE64_BUILD="$PROTON_SGE_DEV_ROOT/wine64"
-    export PROTON_SGE_WINE32_BUILD="$PROTON_SGE_DEV_ROOT/wine32"
-    export PROTON_SGE_JOBS="''${PROTON_SGE_JOBS:-$(nproc)}"
-    mkdir -p "$PROTON_SGE_DEV_ROOT"
+    export PROTON_IN_DEV_SHELL=1
+    export PROTON_ROOT="${protonRoot}"
+    export PROTON_DEV_ROOT="${protonRoot}/build"
+    export PROTON_WINE_SRC="$PROTON_DEV_ROOT/wine"
+    export PROTON_WINE64_BUILD="$PROTON_DEV_ROOT/wine64"
+    export PROTON_WINE32_BUILD="$PROTON_DEV_ROOT/wine32"
+    export PROTON_JOBS="''${PROTON_JOBS:-$(nproc)}"
+    mkdir -p "$PROTON_DEV_ROOT"
 
-    if [ "''${PROTON_SGE_QUIET_SHELL:-}" = 1 ]; then
+    if [ "''${PROTON_QUIET_SHELL:-}" = 1 ]; then
       return
     fi
 
     cat <<EOF
-proton-sge dev shell
-  sources: $PROTON_SGE_DEV_ROOT
-  loop:    make setup | make wayland | make win32u | make ntdll
-  helper:  proton-sge-make <target> works from any directory
+proton dev shell
+  sources: $PROTON_DEV_ROOT
+  loop:    proton-dev setup | proton-build wayland | proton-build win32u | proton-build ntdll
 EOF
   '';
 

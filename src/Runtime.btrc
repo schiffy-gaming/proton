@@ -150,7 +150,7 @@ class ProtonRuntime {
         print(f"pid: {child.pid}\nlog: {log}\nproton log while running: {self.context.log()}");
         print("WINEDEBUG=" + ProtonRuntime.value(environment, "WINEDEBUG")); print("DXVK_LOG_LEVEL=" + ProtonRuntime.value(environment, "DXVK_LOG_LEVEL"));
         int seconds = options.number("--seconds", smoke ? 8 : 0);
-        if (seconds == 0 && !smoke) { child.detach(); print("left running; use battlenet-make cleanup when done"); return; }
+        if (seconds == 0 && !smoke) { child.detach(); print("left running; use proton-dev cleanup when done"); return; }
         try { child.wait(seconds * 1000); child.stop(); } catch (string error) { child.stop(); self.cleanup(environment); throw error; }
         self.cleanup(environment); self.collectLog(log);
         if (smoke && FileSystem.exists(log)) { var lines = Strings.split(Path.readAll(log), "\n"); for (int i = 0; i < 8 && i < lines.length; i++) { print(lines.get(i)); } }

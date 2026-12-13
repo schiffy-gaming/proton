@@ -63,7 +63,7 @@ class ProtonCapture {
         throw f"Unknown hover profile: {profile}";
     }
     public void screenshot(string output, string mode) {
-        if (mode == "full" && Environment.get("PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE", "") != "1") { throw "Full desktop capture is disabled; set PROTON_SGE_ALLOW_FULL_DESKTOP_CAPTURE=1 to override"; }
+        if (mode == "full" && Environment.get("PROTON_ALLOW_FULL_DESKTOP_CAPTURE", "") != "1") { throw "Full desktop capture is disabled; set PROTON_ALLOW_FULL_DESKTOP_CAPTURE=1 to override"; }
         var modes = ["full", "active", "current", "cursor"]; var flags = ["-f", "-a", "-m", "-u"]; int index = modes.indexOf(mode);
         if (index < 0) { throw f"Unknown capture mode: {mode}"; }
         FileSystem.mkdirp(PathTools.dirname(output));

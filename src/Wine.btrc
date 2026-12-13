@@ -62,7 +62,7 @@ class ProtonWine {
         Path.writeAll(c.saved(), source + "\n");
         var vdf = destination + "/compatibilitytool.vdf";
         if (FileSystem.exists(vdf)) {
-            Path.writeAll(vdf, Path.readAll(vdf).replace("\"display_name\" \"proton-sge " + c.version + " ", "\"display_name\" \"proton-sge DEV " + c.version + " "));
+            Path.writeAll(vdf, Path.readAll(vdf).replace("\"display_name\" \"proton " + c.version + " ", "\"display_name\" \"proton DEV " + c.version + " "));
         }
         self.asio(); print(f"dev tool: {destination}\nstore base: {source}");
     }
