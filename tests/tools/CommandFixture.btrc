@@ -1,21 +1,22 @@
 import Library.System.CLI;
 import Library.System.Platform;
+
 import testkit.CommandLog;
 
 int main(Vector<string> given) {
-    try {
-        var args = CLIArgs.from(given);
-        var command = PathTools.basename(args.program);
-        if (command == "umu-run") {
-            Check.that(!FileSystem.exists(f"/proc/self/fd/{Environment.get("TEST_FD", "")}"), "private caller descriptor is closed");
-            var output = File("/dev/stdout", "w");
-            Check.that(output.writeLine(Environment.get("PROTONPATH", "")) && output.writeLine(Environment.get("TEST_VALUE", "")) && output.flush(), "publish launcher environment");
-            Timer.sleepMillis(20000); return 0;
-        }
-        Check.that(command == "nix" || command == "proton-dev", "known Proton fixture command");
-        var record = [command]; for argument in args.values { record.push(argument); }
-        CommandLog.append(Environment.get("COMMAND_LOG", ""), record);
-        if (command == "nix") { print(Environment.get("ASIO", "")); }
-        return 0;
-    } catch (string error) { print(error); return 1; }
+	try {
+		var args = CLIArgs.from(given);
+		var command = PathTools.basename(args.program);
+		if (command == "umu-run") {
+			Check.that(!FileSystem.exists(f"/proc/self/fd/{Environment.get("TEST_FD", "")}"), "private caller descriptor is closed");
+			var output = File("/dev/stdout", "w");
+			Check.that(output.writeLine(Environment.get("PROTONPATH", "")) && output.writeLine(Environment.get("TEST_VALUE", "")) && output.flush(), "publish launcher environment");
+			Timer.sleepMillis(20000); return 0;
+		}
+		Check.that(command == "nix" || command == "proton-dev", "known Proton fixture command");
+		var record = [command]; for argument in args.values { record.push(argument); }
+		CommandLog.append(Environment.get("COMMAND_LOG", ""), record);
+		if (command == "nix") { print(Environment.get("ASIO", "")); }
+		return 0;
+	} catch (string error) { print(error); return 1; }
 }
