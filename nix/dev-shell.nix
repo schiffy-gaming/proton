@@ -89,11 +89,15 @@ if target == "32" then
   pkgs.pkgsi686Linux.mkShell {
     packages = commonPackages;
     buildInputs = buildInputs32;
+    # btrc-build debug builds compile strict C at -O0 with -Werror; nixpkgs'
+    # fortify wrapper rejects -O0 with _FORTIFY_SOURCE. Release derivations keep hardening.
+    hardeningDisable = [ "fortify" "fortify3" ];
     inherit shellHook;
   }
 else
   pkgs.mkShell {
     packages = commonPackages;
     buildInputs = buildInputs64;
+    hardeningDisable = [ "fortify" "fortify3" ];
     inherit shellHook;
   }
