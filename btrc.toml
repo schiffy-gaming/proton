@@ -8,6 +8,26 @@ name = "testkit_consumer"
 [dependencies]
 testkit = { path = "tests/testkit" }
 
+[workspace]
+members = ["src", "tests/tools"]
+build_dir = "build/btrc"
+
+[defaults]
+strict_imports = true
+target = "linux-x86_64"
+
+[bin.proton-tools]
+entry = "src/Main.btrc"
+
+[tests.tools]
+glob = "tests/tools/*Tests.btrc"
+timeout_seconds = 60
+
+[checks]
+format = true
+pure_btrc = true
+pure_roots = ["src", "tests/tools"]
+
 [task.testkit]
 description = "Link btrc's testkit at tests/testkit from the btrc that flake.lock names"
 cmd = ["sh", "-c", "ln -sfn \"$(nix eval --raw --no-warn-dirty --inputs-from . 'btrc#lib.testkit')\" tests/testkit"]

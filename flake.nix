@@ -17,7 +17,11 @@
         default = proton;
       };
 
-      devShells.${system}.default = import ./nix/dev-shell.nix { inherit pkgs; };
+      devShells.${system}.default = import ./nix/dev-shell.nix {
+        inherit pkgs btrc;
+        tools = self.packages.${system}.tools;
+        protonRoot = "";
+      };
 
       checks.${system} = {  # the tool itself is built by .github/ci/local.json's job `build`
         unit-tools = import ./tests/tools { inherit pkgs inputs; };

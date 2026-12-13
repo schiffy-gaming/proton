@@ -2,15 +2,20 @@
     system = "x86_64-linux";
     config.allowUnfree = true;
   }
+, btrc ? builtins.getFlake (builtins.flakeRefToString (builtins.removeAttrs (builtins.fromJSON (builtins.readFile ../flake.lock)).nodes.btrc.locked [
+    "narHash" "lastModified" "lastModifiedDate" "revCount" "dirtyRev" "dirtyShortRev"
+  ]))
+, tools ? import ./tools.nix { inherit pkgs btrc; }
 , target ? "64"
 , protonRoot ? toString ./..
 }:
 
 let
+  btrcPackages = btrc.packages.${pkgs.stdenv.hostPlatform.system};
   shellHook = ''
     export PROTON_IN_DEV_SHELL=1
-    export PROTON_ROOT="${protonRoot}"
-    export PROTON_DEV_ROOT="${protonRoot}/build"
+    ${if protonRoot != "" then ''export PROTON_ROOT="${protonRoot}"'' else ''export PROTON_ROOT="''${PROTON_ROOT:-$PWD}"''}
+    export PROTON_DEV_ROOT="$PROTON_ROOT/build"
     export PROTON_WINE_SRC="$PROTON_DEV_ROOT/wine"
     export PROTON_WINE64_BUILD="$PROTON_DEV_ROOT/wine64"
     export PROTON_WINE32_BUILD="$PROTON_DEV_ROOT/wine32"
@@ -29,7 +34,11 @@ EOF
   '';
 
   commonPackages = with pkgs; [
-    (import ./tools.nix { inherit pkgs; })
+    tools
+    btrcPackages.btrc-build-shell
+    btrcPackages.btrc-format-shell
+    btrcPackages.btrcpy
+    btrcPackages.btrc-native-plan
     autoconf
     automake
     bison
