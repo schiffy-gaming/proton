@@ -1,5 +1,5 @@
 { pkgs ? import (builtins.getFlake "git+file://${toString ./..}").inputs.nixpkgs {
-    system = builtins.currentSystem;
+    system = "x86_64-linux";
     config.allowUnfree = true;
   }
 # The compiler: the flake's own input, or outside a flake the one its lock names.

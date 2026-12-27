@@ -11,9 +11,11 @@
       system = "x86_64-linux";  # the tool is GE-Proton's x86_64 build with rebuilt Wine modules laid over it
       pkgs = import nixpkgs { inherit system; config.allowUnfree = true; };
     in {
-      packages.${system} = rec {
+      packages.${system} = let
         proton = pkgs.callPackage ./nix/package.nix { inherit (pkgs) makeWrapper rsync unzip; };  # .override { extraFiles } adds 32-bit WineASIO
         tools = import ./nix/tools.nix { inherit pkgs btrc; };  # proton-dev, proton-build, proton-install
+      in {
+        inherit proton tools;
         default = proton;
       };
 

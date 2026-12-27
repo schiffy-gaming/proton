@@ -1,6 +1,6 @@
 { pkgs }:
 pkgs.runCommand "proton-pdb-symbol-tests" {
-  nativeBuildInputs = [ pkgs.llvmPackages.clang-unwrapped pkgs.llvmPackages.lld pkgs.pkgsCross.mingwW64.buildPackages.gcc ];
+  nativeBuildInputs = [ pkgs.llvmPackages.clang-unwrapped pkgs.llvmPackages.lld pkgs.pkgsCross.mingw-msvcrt-x86_64.buildPackages.gcc ];
 } ''
   mkdir -p "$out"
   cd "$out"

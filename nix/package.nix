@@ -178,8 +178,8 @@ let
     nativeBuildInputs = with pkgs; [
       autoconf automake bison flex perl python3 pkg-config
       wayland-scanner
-      pkgsCross.mingwW64.buildPackages.gcc
-      pkgsCross.mingw32.buildPackages.gcc
+      pkgsCross.mingw-msvcrt-x86_64.buildPackages.gcc
+      pkgsCross.mingw-msvcrt-i686.buildPackages.gcc
     ];
 
     buildInputs =
