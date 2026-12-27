@@ -1,3 +1,4 @@
+import Library.System.CLI;
 import Library.System.Terminal.Console;
 
 import ./Capture.btrc;

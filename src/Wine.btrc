@@ -124,14 +124,14 @@ class ProtonWine {
 		if (force && FileSystem.exists(c.source())) { c.execute("rm", ["-rf", "--", c.source()]); }
 		if (!FileSystem.exists(c.source())) { c.execute("rsync", ["-a", "--delete", c.nixPath("passthru.wineSource") + "/", c.source() + "/"]); }
 		c.execute("chmod", ["-R", "u+rwX", c.source()]);
-		for rel in ["autogen.sh", "configure", "tools/make_requests"] { if (FileSystem.exists(c.source() + "/" + rel)) { c.execute("chmod", ["u+x", c.source() + "/" + rel]); } }
+		for rel in ["autogen.sh", "configure", "tools/make_requests", "tools/make_specfiles"] { if (FileSystem.exists(c.source() + "/" + rel)) { c.execute("chmod", ["u+x", c.source() + "/" + rel]); } }
 		if (configure) { FileSystem.removeIfExists(c.source() + "/configure"); }
 		var workHome = c.devRoot + "/.home"; FileSystem.mkdirp(workHome);
 		var environment = ["HOME=" + workHome];
 		if (!FileSystem.exists(c.source() + "/configure")) {
-			var vulkan = c.nixPath("vulkan-headers", false, true) + "/share/vulkan/registry/";
-			c.shell(["python3", "dlls/winevulkan/make_vulkan", "-x", vulkan + "vk.xml", "-X", vulkan + "video.xml"], cwd=c.source(), environment=environment);
-			try { c.shell(["perl", "./tools/make_requests"], cwd=c.source(), environment=environment); } catch (string error) { print(error); }
+			c.shell(["python3", "dlls/winevulkan/make_vulkan", "-x", c.source() + "/dlls/winevulkan/vk.xml", "-X", c.source() + "/dlls/winevulkan/video.xml"], cwd=c.source(), environment=environment);
+			c.shell(["perl", "./tools/make_requests"], cwd=c.source(), environment=environment);
+			c.shell(["perl", "./tools/make_specfiles"], cwd=c.source(), environment=environment);
 			c.shell(["autoreconf", "-fi"], cwd=c.source(), environment=environment);
 		}
 		self.gitBaseline("baseline: Valve Wine plus active Battle.net series");
