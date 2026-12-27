@@ -1,53 +1,55 @@
-manifest-version = 1
-
 [package]
-name = "proton_tools"
-exports = ["Capture", "Context", "Main", "Runtime", "Sources", "Wine"]
-
-[[native.defines]]
-name = "_GNU_SOURCE"
-value = "1"
-modules = ["Runtime", "Capture"]
+name = "Proton"
+stdlib = ["Library.Core", "Library.System"]
 
 [[native.bindings]]
-module = "Runtime"
-header = "native.h"
-language = "c"
-standard = "c11"
+module = "Proton.ProtonNative"
+os = ["linux", "macos"]
+conventions = "c"
+header = ["native.h"]
 symbols = [
-    "ProtonLaunchPlan",
-    "protonLaunchCreate",
-    "protonLaunchAddArg",
-    "protonLaunchAddEnv",
-    "protonLaunchStart",
-    "protonLaunchRelease",
-    "protonPollChild",
-    "protonKillProcess",
-    "protonReapChild",
-    "protonParentPid",
-    "protonIsInterrupted"
-]
-owned-results = ["protonLaunchCreate"]
-read-only-borrows = [
-    "protonLaunchCreate.executable",
-    "protonLaunchCreate.directory",
-    "protonLaunchCreate.log",
-    "protonLaunchAddArg.argument",
-    "protonLaunchAddEnv.entry"
-]
-borrowed-parameters = [
-    "protonLaunchAddArg.plan",
-    "protonLaunchAddEnv.plan",
-    "protonLaunchStart.plan"
+	"protonLaunchCreate",
+	"protonLaunchAddArg",
+	"protonLaunchAddEnv",
+	"protonLaunchStart",
+	"protonLaunchRelease",
+	"protonPollChild",
+	"protonReapChild",
+	"protonLockAcquire",
+	"protonLockRelease",
 ]
 
 [native.bindings.resources.ProtonLaunchPlan]
 ownership = "unique"
 release = "protonLaunchRelease"
+nullable = true
 
-[[native.bindings]]
-module = "Capture"
-header = "native.h"
-language = "c"
-standard = "c11"
-symbols = ["protonForkChild", "protonExitChild", "protonStopChild"]
+[native.bindings.resources.ProtonFileLock]
+ownership = "unique"
+release = "protonLockRelease"
+closes = true
+nullable = true
+
+[native.bindings.overrides.protonLaunchCreate]
+result = "owned"
+parameters = { executable = "text", directory = "text", log = "text" }
+
+[native.bindings.overrides.protonLaunchAddArg.parameters]
+plan = "borrowed"
+argument = "text"
+
+[native.bindings.overrides.protonLaunchAddEnv.parameters]
+plan = "borrowed"
+entry = "text"
+
+[native.bindings.overrides.protonLaunchStart.parameters]
+plan = "borrowed"
+
+[native.bindings.overrides.protonLockAcquire]
+result = "owned"
+parameters = { path = "text" }
+
+[[native.libraries]]
+os = ["linux", "macos"]
+modules = ["Proton.ProtonNative"]
+sources = ["native.c"]

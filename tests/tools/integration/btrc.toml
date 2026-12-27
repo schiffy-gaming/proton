@@ -1,0 +1,3 @@
+[package]
+name = "ProtonIntegration"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]

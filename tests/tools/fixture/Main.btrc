@@ -1,0 +1,45 @@
+//! Command fixture binary standing in for `nix`, `proton-dev`, and `umu-run` during integration tests.
+
+import Library.Core.Data.JSON;
+import Library.Core.Text.ConsoleOutput;
+import Library.Core.Time.Clock;
+import Library.System.{Env, File, Path};
+import Library.Testing.Expect;
+
+i32 main(Vector<string> given) {
+	try {
+		string command = Path.fileName(given[0]);
+		if (command == "umu-run") {
+			string testFd = Env.getOr("TEST_FD", "");
+			if (!testFd.isEmpty) {
+				Expect.isFalse(File.exists(f"/proc/self/fd/{testFd}"), "private caller descriptor is closed");
+			}
+			Console.print(Env.getOr("PROTONPATH", ""));
+			Console.print(Env.getOr("TEST_VALUE", ""));
+			ConsoleOutput.flush();
+			Clock.sleepMillis(20000);
+			return 0;
+		}
+		Expect.isTrue(command == "nix" || command == "proton-dev", "known Proton fixture command");
+		Vector<JSONValue> record = [JSONValue.Text(command)];
+		for (i64 i = 1; i < given.length; i += 1) {
+			record.push(JSONValue.Text(given[i]));
+		}
+		string logPath = Env.getOr("COMMAND_LOG", "");
+		if (!logPath.isEmpty) {
+			File f = File.openAppend(logPath);
+			try {
+				f.writeAll(f"{JSON.stringify(JSONValue.Array(record))}\n".toBytes());
+			} finally {
+				f.close();
+			}
+		}
+		if (command == "nix") {
+			Console.print(Env.getOr("ASIO", ""));
+		}
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

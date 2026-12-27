@@ -1,163 +1,250 @@
-import ./Context.btrc;
+//! Development Proton compatibility tool setup, Wine build orchestration, and DLL/SO overlaying.
 
-class WineArtifact {
-	public string target;
-	public string relative;
-	public string buildRelative;
-	public string architecture;
+import Library.System.{Directory, File, Path};
+import Proton.Context;
+
+/// One Wine build artifact and its destination inside the compatibility tool.
+public class WineArtifact {
+	public const string target;
+	public const string relative;
+	public const string buildRelative;
+	public const string architecture;
+
 	public WineArtifact(string target, string relative, string buildRelative, string architecture) {
-		self.target = target; self.relative = relative; self.buildRelative = buildRelative; self.architecture = architecture;
+		self.target = target;
+		self.relative = relative;
+		self.buildRelative = buildRelative;
+		self.architecture = architecture;
 	}
 }
 
-class ProtonWine {
-	public ProtonContext context;
-	public ProtonWine(ProtonContext context) { self.context = context; }
+/// Manages the mutable `-dev` compatibility tool tree, Wine source checkout, and module builds.
+public class ProtonWine {
+	public const ProtonContext context;
 
-	class Vector<string> targets() { return ["dlls/ntdll/all", "dlls/win32u/all", "dlls/winewayland.drv/all"]; }
+	public ProtonWine(ProtonContext context) {
+		self.context = context;
+	}
 
-	class Vector<WineArtifact> artifacts(Vector<string> targets) {
+	public static Vector<string> targets() {
+		return ["dlls/ntdll/all", "dlls/win32u/all", "dlls/winewayland.drv/all"];
+	}
+
+	public static Vector<WineArtifact> artifacts(Vector<string> targets) {
 		Vector<WineArtifact> result = [];
+		Vector<string> known = ProtonWine.targets();
 		for target in targets {
-			if (!ProtonWine.targets().contains(target)) { throw f"No overlay mapping for Wine target: {target}"; }
-			var module = Strings.split(target, "/").get(1);
-			var unixName = module == "winewayland.drv" ? "winewayland.so" : module + ".so";
-			var windowsName = module == "winewayland.drv" ? module : module + ".dll";
+			if (!known.contains(target)) {
+				throw InvalidArgumentError(f"No overlay mapping for Wine target: {target}");
+			}
+			string module = target.split("/")[1];
+			string unixName = module == "winewayland.drv" ? "winewayland.so" : f"{module}.so";
+			string windowsName = module == "winewayland.drv" ? module : f"{module}.dll";
 			for architecture in ["64", "32"] {
-				var prefix = architecture == "64" ? "x86_64" : "i386";
-				result.push(WineArtifact(target, prefix + "-unix/" + unixName, "dlls/" + module + "/" + unixName, architecture));
-				result.push(WineArtifact(target, prefix + "-windows/" + windowsName, "dlls/" + module + "/" + prefix + "-windows/" + windowsName, architecture));
+				string prefix = architecture == "64" ? "x86_64" : "i386";
+				result.push(WineArtifact(target, f"{prefix}-unix/{unixName}", f"dlls/{module}/{unixName}", architecture));
+				result.push(WineArtifact(target, f"{prefix}-windows/{windowsName}", f"dlls/{module}/{prefix}-windows/{windowsName}", architecture));
 			}
 		}
 		return result;
 	}
 
 	public string storeTarget() {
-		var c = self.context;
-		if (!ProtonContext.exists(c.tool())) { throw c.tool() + " does not exist; run normal NixOS activation first"; }
-		var target = FileSystem.realPath(c.tool());
+		ProtonContext c = self.context;
+		if (!ProtonContext.exists(c.tool())) {
+			throw StateError(f"{c.tool()} does not exist; run normal NixOS activation first");
+		}
+		string target = ProtonContext.realPathOrEmpty(c.tool());
 		if (ProtonContext.same(target, c.devTool())) {
-			if (FileSystem.exists(c.saved())) { return Path.readAll(c.saved()).trim(); }
-			throw "Active tool is the development tree, but no saved store target exists";
+			if (File.exists(c.saved())) {
+				return File.readText(c.saved()).trim();
+			}
+			throw StateError("Active tool is the development tree, but no saved store target exists");
 		}
 		return target;
 	}
 
 	public void asio() {
-		var c = self.context;
-		var installed = c.nixPath("wineasio", false);
+		ProtonContext c = self.context;
+		string installed = c.nixPath("wineasio", package = false);
 		for relative in ["x86_64-windows/wineasio64.dll", "x86_64-unix/wineasio64.dll.so", "i386-windows/wineasio32.dll", "i386-unix/wineasio32.dll.so"] {
-			var source = relative.startsWith("x86_64") ? installed + "/lib/wine/" + relative : c.extraFiles() + "/" + PathTools.basename(relative);
-			if (!FileSystem.exists(source)) { throw f"Missing WineASIO payload: {source}"; }
-			var destination = c.devTool() + "/files/lib/wine/" + relative;
-			c.copy(source, destination); c.execute("chmod", ["644", destination]);
+			string source = relative.startsWith("x86_64") ? f"{installed}/lib/wine/{relative}" : f"{c.extraFiles()}/{Path.fileName(relative)}";
+			if (!File.exists(source)) {
+				throw StateError(f"Missing WineASIO payload: {source}");
+			}
+			string destination = f"{c.devTool()}/files/lib/wine/{relative}";
+			c.copy(source, destination);
+			c.execute("chmod", ["644", destination]);
 		}
 	}
 
 	public void setup(bool force = false) {
-		var c = self.context; var source = self.storeTarget(); var destination = c.devTool();
-		FileSystem.mkdirp(c.devRoot);
-		var previous = FileSystem.exists(c.saved()) ? Path.readAll(c.saved()).trim() : "";
-		if (force && FileSystem.exists(destination)) { c.execute("rm", ["-rf", "--", destination]); }
-		if (!FileSystem.exists(destination) || previous != source) {
-			FileSystem.mkdirp(PathTools.dirname(destination));
-			c.execute("rsync", ["-a", "--delete", source + "/", destination + "/"]);
+		ProtonContext c = self.context;
+		string source = self.storeTarget();
+		string destination = c.devTool();
+		Directory.createAll(c.devRoot);
+		string previous = File.exists(c.saved()) ? File.readText(c.saved()).trim() : "";
+		if (force && File.exists(destination)) {
+			c.execute("rm", ["-rf", "--", destination]);
+		}
+		if (!File.exists(destination) || previous != source) {
+			Directory.createAll(Path.parent(destination));
+			c.execute("rsync", ["-a", "--delete", f"{source}/", f"{destination}/"]);
 			c.execute("chmod", ["-R", "u+rwX", destination]);
 		}
-		Path.writeAll(c.saved(), source + "\n");
-		var vdf = destination + "/compatibilitytool.vdf";
-		if (FileSystem.exists(vdf)) {
-			Path.writeAll(vdf, Path.readAll(vdf).replace("\"display_name\" \"proton " + c.version + " ", "\"display_name\" \"proton DEV " + c.version + " "));
+		File.writeText(c.saved(), f"{source}\n");
+		string vdf = f"{destination}/compatibilitytool.vdf";
+		if (File.exists(vdf)) {
+			File.writeText(vdf, File.readText(vdf).replace(f"\"display_name\" \"proton {c.version} ", f"\"display_name\" \"proton DEV {c.version} "));
 		}
-		self.asio(); print(f"dev tool: {destination}\nstore base: {source}");
+		self.asio();
+		Console.print(f"dev tool: {destination}\nstore base: {source}");
 	}
 
-	public void use() { self.setup(); if (!ProtonContext.same(self.context.tool(), self.context.devTool())) { self.context.link(self.context.devTool()); } }
+	public void use() {
+		self.setup();
+		if (!ProtonContext.same(self.context.tool(), self.context.devTool())) {
+			self.context.link(self.context.devTool());
+		}
+	}
 
 	public void restore() {
-		var c = self.context;
-		if (!FileSystem.exists(c.saved())) { throw "No saved store target; nothing to restore"; }
-		var target = Path.readAll(c.saved()).trim();
-		if (!FileSystem.exists(target)) { throw f"Saved store target no longer exists: {target}"; }
+		ProtonContext c = self.context;
+		if (!File.exists(c.saved())) {
+			throw StateError("No saved store target; nothing to restore");
+		}
+		string target = File.readText(c.saved()).trim();
+		if (!File.exists(target)) {
+			throw StateError(f"Saved store target no longer exists: {target}");
+		}
 		c.link(target);
 	}
 
 	public void status() {
-		var c = self.context;
-		print("active: " + c.tool() + " -> " + FileSystem.realPath(c.tool()));
-		print("dev: " + c.devTool() + (FileSystem.exists(c.devTool()) ? " (present)" : " (missing)"));
-		if (FileSystem.exists(c.saved())) { print("store: " + Path.readAll(c.saved()).trim()); }
-		print("dev root: " + c.devRoot); print("wine source: " + c.source());
-		for target in ["64", "32"] { print("wine" + target + " build: " + c.build(target) + (FileSystem.exists(c.build(target) + "/Makefile") ? " (configured)" : " (missing)")); }
+		ProtonContext c = self.context;
+		Console.print(f"active: {c.tool()} -> {ProtonContext.realPathOrEmpty(c.tool())}");
+		Console.print(f"dev: {c.devTool()}" + (File.exists(c.devTool()) ? " (present)" : " (missing)"));
+		if (File.exists(c.saved())) {
+			Console.print(f"store: {File.readText(c.saved()).trim()}");
+		}
+		Console.print(f"dev root: {c.devRoot}");
+		Console.print(f"wine source: {c.source()}");
+		for target in ["64", "32"] {
+			Console.print(f"wine{target} build: {c.build(target)}" + (File.exists(f"{c.build(target)}/Makefile") ? " (configured)" : " (missing)"));
+		}
 	}
 
 	public void overlay(string wine, string wine64, string wine32, Vector<string> targets) {
-		self.use(); var c = self.context;
-		if (wine.isEmpty() && (wine64.isEmpty() || wine32.isEmpty())) { throw "overlay-wine needs --wine or both --wine64 and --wine32"; }
-		int copied = 0;
-		for artifact in ProtonWine.artifacts(targets) {
-			var source = wine.isEmpty() ? (artifact.architecture == "64" ? wine64 : wine32) + "/" + artifact.buildRelative : wine + "/lib/wine/" + artifact.relative;
-			if (FileSystem.exists(source)) { c.copy(source, c.devTool() + "/files/lib/wine/" + artifact.relative); print("  " + artifact.relative); copied++; }
+		self.use();
+		ProtonContext c = self.context;
+		if (wine.isEmpty && (wine64.isEmpty || wine32.isEmpty)) {
+			throw InvalidArgumentError("overlay-wine needs --wine or both --wine64 and --wine32");
 		}
-		if (copied == 0) { throw "No Wine artifacts copied; check the build directories"; }
+		i64 copied = 0;
+		for artifact in ProtonWine.artifacts(targets) {
+			string source = wine.isEmpty ? f"{artifact.architecture == "64" ? wine64 : wine32}/{artifact.buildRelative}" : f"{wine}/lib/wine/{artifact.relative}";
+			if (File.exists(source)) {
+				c.copy(source, f"{c.devTool()}/files/lib/wine/{artifact.relative}");
+				Console.print(f"  {artifact.relative}");
+				copied += 1;
+			}
+		}
+		if (copied == 0) {
+			throw StateError("No Wine artifacts copied; check the build directories");
+		}
 	}
 
 	public void gitBaseline(string message, bool refresh = false) {
-		var c = self.context; var src = c.source(); bool existing = FileSystem.exists(src + "/.git");
+		ProtonContext c = self.context;
+		string src = c.source();
+		bool existing = File.exists(f"{src}/.git");
 		if (!existing) {
 			c.execute("git", ["-C", src, "init", "-q", "-b", "main"]);
 			for key in ["user.name", "user.email"] {
-				var result = c.execute("git", ["config", "--global", key], true, false).trimmed();
-				if (result.isEmpty()) { result = key == "user.name" ? "Alexander Schiffhauer" : "alexander.schiffhauer@gmail.com"; }
+				string result = c.execute("git", ["config", "--global", key], collect = true, check = false).stdout.trim();
+				if (result.isEmpty) {
+					result = key == "user.name" ? "Alexander Schiffhauer" : "alexander.schiffhauer@gmail.com";
+				}
 				c.execute("git", ["-C", src, "config", key, result]);
 			}
 		}
 		c.execute("git", ["-C", src, "config", "core.fileMode", "false"]);
 		if (!existing || refresh) {
 			c.execute("git", ["-C", src, "add", "-A"]);
-			if (!c.execute("git", ["-C", src, "diff", "--cached", "--quiet"], false, false).ok()) { c.execute("git", ["-C", src, "commit", "--quiet", "-m", message]); }
+			if (!c.execute("git", ["-C", src, "diff", "--cached", "--quiet"], collect = false, check = false).isSuccess) {
+				c.execute("git", ["-C", src, "commit", "--quiet", "-m", message]);
+			}
 		}
 	}
 
 	public void setupSource(bool force = false, bool configure = false) {
-		var c = self.context; FileSystem.mkdirp(c.devRoot);
-		if (force && FileSystem.exists(c.source())) { c.execute("rm", ["-rf", "--", c.source()]); }
-		if (!FileSystem.exists(c.source())) { c.execute("rsync", ["-a", "--delete", c.nixPath("passthru.wineSource") + "/", c.source() + "/"]); }
+		ProtonContext c = self.context;
+		Directory.createAll(c.devRoot);
+		if (force && File.exists(c.source())) {
+			c.execute("rm", ["-rf", "--", c.source()]);
+		}
+		if (!File.exists(c.source())) {
+			c.execute("rsync", ["-a", "--delete", f"{c.nixPath("passthru.wineSource")}/", f"{c.source()}/"]);
+		}
 		c.execute("chmod", ["-R", "u+rwX", c.source()]);
-		for rel in ["autogen.sh", "configure", "tools/make_requests", "tools/make_specfiles"] { if (FileSystem.exists(c.source() + "/" + rel)) { c.execute("chmod", ["u+x", c.source() + "/" + rel]); } }
-		if (configure) { FileSystem.removeIfExists(c.source() + "/configure"); }
-		var workHome = c.devRoot + "/.home"; FileSystem.mkdirp(workHome);
-		var environment = ["HOME=" + workHome];
-		if (!FileSystem.exists(c.source() + "/configure")) {
-			c.shell(["python3", "dlls/winevulkan/make_vulkan", "-x", c.source() + "/dlls/winevulkan/vk.xml", "-X", c.source() + "/dlls/winevulkan/video.xml"], cwd=c.source(), environment=environment);
-			c.shell(["perl", "./tools/make_requests"], cwd=c.source(), environment=environment);
-			c.shell(["perl", "./tools/make_specfiles"], cwd=c.source(), environment=environment);
-			c.shell(["autoreconf", "-fi"], cwd=c.source(), environment=environment);
+		for rel in ["autogen.sh", "configure", "tools/make_requests", "tools/make_specfiles"] {
+			if (File.exists(f"{c.source()}/{rel}")) {
+				c.execute("chmod", ["u+x", f"{c.source()}/{rel}"]);
+			}
+		}
+		if (configure) {
+			ProtonContext.removeIfExists(f"{c.source()}/configure");
+		}
+		string workHome = f"{c.devRoot}/.home";
+		Directory.createAll(workHome);
+		Vector<string> environment = [f"HOME={workHome}"];
+		if (!File.exists(f"{c.source()}/configure")) {
+			c.shell(["python3", "dlls/winevulkan/make_vulkan", "-x", f"{c.source()}/dlls/winevulkan/vk.xml", "-X", f"{c.source()}/dlls/winevulkan/video.xml"], cwd = c.source(), environment = environment);
+			c.shell(["perl", "./tools/make_requests"], cwd = c.source(), environment = environment);
+			c.shell(["perl", "./tools/make_specfiles"], cwd = c.source(), environment = environment);
+			c.shell(["autoreconf", "-fi"], cwd = c.source(), environment = environment);
 		}
 		self.gitBaseline("baseline: Valve Wine plus active Battle.net series");
 		for target in ["64", "32"] {
-			var build = c.build(target); var makefile = build + "/Makefile"; FileSystem.mkdirp(build);
-			if (FileSystem.exists(makefile) && (configure || !Path.readAll(makefile).contains(c.source()))) { FileSystem.removeIfExists(makefile); }
-			if (!FileSystem.exists(makefile)) {
-				var args = [c.source() + "/configure", "--without-x", "--disable-tests", target == "64" ? "--enable-win64" : "--with-wine64=" + c.build("64")];
+			string build = c.build(target);
+			string makefile = f"{build}/Makefile";
+			Directory.createAll(build);
+			if (File.exists(makefile) && (configure || !File.readText(makefile).contains(c.source()))) {
+				ProtonContext.removeIfExists(makefile);
+			}
+			if (!File.exists(makefile)) {
+				Vector<string> args = [
+					f"{c.source()}/configure",
+					"--without-x",
+					"--disable-tests",
+					target == "64" ? "--enable-win64" : f"--with-wine64={c.build("64")}",
+				];
 				c.shell(args, target, build, environment);
 			}
 		}
-		print("wine source: " + c.source());
+		Console.print(f"wine source: {c.source()}");
 	}
 
-	public void build(Vector<string> targets, int jobs) {
-		var c = self.context;
+	public void build(Vector<string> targets, i64 jobs) {
+		ProtonContext c = self.context;
 		for target in ["64", "32"] {
-			var makefile = c.build(target) + "/Makefile";
-			if (!FileSystem.exists(makefile) || !Path.readAll(makefile).contains(c.source())) { self.setupSource(); break; }
+			string makefile = f"{c.build(target)}/Makefile";
+			if (!File.exists(makefile) || !File.readText(makefile).contains(c.source())) {
+				self.setupSource();
+				break;
+			}
 		}
 		for target in ["64", "32"] {
 			for tool in ["tools/makedep", "tools/widl/widl", "tools/winebuild/winebuild", "tools/winegcc/winegcc", "tools/wrc/wrc"] {
-				var path = c.build(target) + "/" + tool; if (FileSystem.exists(path)) { c.execute("chmod", ["u+x", path]); }
+				string path = f"{c.build(target)}/{tool}";
+				if (File.exists(path)) {
+					c.execute("chmod", ["u+x", path]);
+				}
 			}
-			var args = ["make", "-C", c.build(target), "-j" + (jobs > 0 ? f"{jobs}" : c.execute("nproc", [], true).trimmed())];
-			for item in targets { args.push(item); } c.shell(args, target);
+			string nproc = jobs > 0 ? f"{jobs}" : c.execute("nproc", [], collect = true).stdout.trim();
+			Vector<string> args = ["make", "-C", c.build(target), f"-j{nproc}"];
+			args.extend(targets);
+			c.shell(args, target);
 		}
 		self.overlay("", c.build("64"), c.build("32"), targets);
 	}

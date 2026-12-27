@@ -1,0 +1,159 @@
+//! End-to-end integration checks for `proton-tools` setup/use/restore, WineASIO, build argv, capture guard, and FD isolation.
+
+import Library.Core.Data.JSON;
+import Library.Core.Time.Clock;
+import Library.System.{Directory, Env, File, Path, Process, ShellWords};
+import Library.Testing.{Expect, TestRunner};
+
+class ProtonIntegration {
+	private const TestDir fixture;
+	private const string program;
+	private const string config;
+	private const string proton;
+	private const string active;
+	private const string development;
+	private const Map<string, string> environment;
+
+	public ProtonIntegration(TestDir dir, string program, string command) {
+		string resolvedProgram = File.realPath(program);
+		string resolvedCommand = File.realPath(command);
+		string cfg = dir.path("repo with spaces");
+		ProtonIntegration.writeFixture(dir, "repo with spaces/nix/package.nix", "let toolVersion = \"test\"; in {}");
+		string tools = dir.path("home/.local/share/Steam/compatibilitytools.d");
+		Directory.createAll(tools);
+		Directory.createAll(dir.path("store/files"));
+		ProtonIntegration.writeFixture(dir, "store/compatibilitytool.vdf", "\"display_name\" \"proton test (Wayland SNI)\"");
+		string activePath = Path.join(tools, "proton-test");
+		string devPath = Path.join(tools, "proton-test-dev");
+		File.symlink(dir.path("store"), activePath);
+		ProtonIntegration.writeFixture(dir, "wineasio/lib/wine/x86_64-windows/wineasio64.dll", "wineasio64.dll");
+		ProtonIntegration.writeFixture(dir, "wineasio/lib/wine/x86_64-unix/wineasio64.dll.so", "wineasio64.dll.so");
+		for name in ["wineasio32.dll", "wineasio32.dll.so"] {
+			ProtonIntegration.writeFixture(dir, f"extra files/{name}", name);
+		}
+		Directory.createAll(dir.path("bin"));
+		for name in ["nix", "proton-dev", "umu-run"] {
+			File.symlink(resolvedCommand, dir.path(f"bin/{name}"));
+		}
+		// Shadow any host `battlenet` wrapper so integration tests stay hermetic outside a Nix sandbox.
+		ProtonIntegration.writeFixture(dir, "bin/battlenet", "#!/bin/sh\n");
+		File.setPermissions(dir.path("bin/battlenet"), 0o755);
+		ProtonIntegration.writeFixture(dir, "home/Games/Battle.net/prefix/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe", "");
+		Map<string, string> env = {};
+		env["HOME"] = dir.path("home");
+		env["PROTON_ROOT"] = cfg;
+		env["PROTON_EXTRA_FILES"] = dir.path("extra files");
+		env["PROTON_IN_DEV_SHELL"] = "1";
+		env["COMMAND_LOG"] = dir.path("commands.jsonl");
+		env["ASIO"] = dir.path("wineasio");
+		env["PATH"] = f"{dir.path("bin")}:{Env.getOr("PATH", "")}";
+		self.fixture = dir;
+		self.program = resolvedProgram;
+		self.config = cfg;
+		self.proton = cfg;
+		self.active = activePath;
+		self.development = devPath;
+		self.environment = env;
+	}
+
+	private static void writeFixture(TestDir dir, string rel, string content) {
+		string full = dir.path(rel);
+		Directory.createAll(Path.parent(full));
+		File.writeText(full, content);
+	}
+
+	private void run(Vector<string> arguments, bool success = true) {
+		ProcessOutput result = Process.run(self.program, arguments, env = self.environment, timeoutMs = 15000);
+		Expect.equal(result.isSuccess, success, f"Proton operation: {result.stdout} {result.stderr}");
+	}
+
+	private void target(string expected) {
+		Expect.equal(File.realPath(self.active), File.realPath(expected), "active Proton target");
+	}
+
+	private static Vector<JSONValue> readCommandsNamed(string logPath, string name) {
+		Vector<JSONValue> out = [];
+		for line in File.readText(logPath).split("\n") {
+			string trimmed = line.trim();
+			if (trimmed.isEmpty) {
+				continue;
+			}
+			JSONValue row = JSON.parse(trimmed);
+			switch (row) {
+				case JSONValue.Array(items):
+					if (!items.isEmpty) {
+						switch (items[0]) {
+							case JSONValue.Text(text):
+								if (text == name) {
+									out.push(row);
+								}
+							default:
+						}
+					}
+				default:
+			}
+		}
+		return out;
+	}
+
+	public void check() {
+		self.run(["dev", "status"]);
+		self.target(self.fixture.path("store"));
+		self.run(["dev", "setup"]);
+		Expect.contains(File.readText(Path.join(self.development, "compatibilitytool.vdf")), "proton DEV test", "development tool name");
+		Expect.isTrue(File.info(Path.join(self.development, "files/lib/wine/i386-unix/wineasio32.dll.so")).isFile, "WineASIO installation");
+		self.run(["dev", "use"]);
+		self.target(self.development);
+		self.run(["dev", "restore"]);
+		self.target(self.fixture.path("store"));
+		self.run(["install", "store", self.fixture.path("store")]);
+		Expect.equal(File.readText(Path.join(self.proton, "build/.store-target")).trim(), self.fixture.path("store"), "remember store target");
+		self.run(["install", "store", self.fixture.path("missing")], false);
+		self.target(self.fixture.path("store"));
+		self.run(["build", "wayland", "ntdll", "wayland"]);
+		Vector<JSONValue> builds = ProtonIntegration.readCommandsNamed(self.fixture.path("commands.jsonl"), "proton-dev");
+		Expect.isFalse(builds.isEmpty, "invoked proton-dev");
+		string expectedArgv = JSON.stringify(JSONValue.Array([
+			JSONValue.Text("proton-dev"),
+			JSONValue.Text("build-wine"),
+			JSONValue.Text("dlls/winewayland.drv/all"),
+			JSONValue.Text("dlls/ntdll/all"),
+		]));
+		Expect.equal(JSON.stringify(builds[builds.length - 1]), expectedArgv, "deduplicated build argv");
+		self.run(["build", "invalid"], false);
+		self.run(["dev", "grab-frames", "--mode", "full", "--count", "1", "--output-dir", self.fixture.path("frames")], false);
+		self.run(["dev", "launch", "--env", "bad"], false);
+		string wrapper = self.fixture.path("launch.wrapper.log");
+		i64 deadline = Clock.monotonicMillis() + 5000;
+		// Open a deliberately inheritable descriptor in the caller shell; the launcher must close it before starting the game.
+		string script = f"exec 9>{ShellWords.quote(self.fixture.path("private-input"))}; exec \"$@\"";
+		ProcessOutput launchRes = Process.run("sh", ["-c", script, "proton-caller", self.program, "dev", "launch", "--seconds", "1", "--env", "TEST_VALUE=two words=value", "--env", "TEST_FD=9", "--log", wrapper], env = self.environment, timeoutMs = 10000);
+		Expect.isTrue(launchRes.isSuccess, f"launch failed: {launchRes.stdout} {launchRes.stderr}");
+		Expect.isTrue(Clock.monotonicMillis() < deadline, "bounded launch");
+		Expect.equal(File.readText(wrapper), f"{self.development}\ntwo words=value\n", "child environment and descriptor isolation");
+		string umuRun = Path.join(self.fixture.root, "bin/umu-run");
+		File.remove(umuRun);
+		File.writeText(umuRun, "#!/definitely/missing/interpreter\n");
+		File.setPermissions(umuRun, 0o755);
+		self.run(["dev", "launch", "--seconds", "1", "--log", wrapper], false);
+	}
+}
+
+i32 main(Vector<string> given) {
+	try {
+		if (given.length < 3) {
+			throw InvalidArgumentError("Usage: ProtonIntegration <proton-tools> <command-fixture>");
+		}
+		TestDir dir = TestDir.create("proton_tools_");
+		try {
+			ProtonIntegration(dir, given[1], given[2]).check();
+		} finally {
+			dir.close();
+		}
+		Console.print("PASS: Proton setup/use/restore, WineASIO, build argv, capture guard, bounded launch, descriptor isolation and failed exec");
+		return 0;
+	} catch (IError error) {
+		Console.printError(error.message());
+		return 1;
+	}
+}

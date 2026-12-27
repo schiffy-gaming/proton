@@ -1,8 +1,6 @@
-manifest-version = 1
-
 [package]
-name = "proton_tools_tests"
+name = "ProtonToolsTests"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]
 
 [dependencies]
-testkit = { path = "../testkit" }
-proton = { path = "../../src" }
+Proton = { path = "../../src" }

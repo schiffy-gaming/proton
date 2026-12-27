@@ -1,145 +1,361 @@
-import Library.System.Terminal.Console;
+//! KWin window inspection, Spectacle screenshot capture, hover-motion frame sweeps, and ImageMagick frame analysis.
 
-import ./Runtime.btrc;
+import Library.Core.Concurrency.{Atomic, Task};
+import Library.Core.Text.Regex;
+import Library.Core.Time.Clock;
+import Library.System.{Directory, Env, File, Path, Process};
+import Proton.{Context, ProtonNative, Runtime, Wine};
 
-class WindowGeometry {
-	public int x; public int y; public int width; public int height;
-	public WindowGeometry(int x, int y, int width, int height) { self.x = x; self.y = y; self.width = width; self.height = height; }
+/// Integer window or output geometry rectangle.
+public class WindowGeometry {
+	public const i64 x;
+	public const i64 y;
+	public const i64 width;
+	public const i64 height;
+
+	public WindowGeometry(i64 x, i64 y, i64 width, i64 height) {
+		self.x = x;
+		self.y = y;
+		self.width = width;
+		self.height = height;
+	}
 }
-class HoverPoint {
-	public double x; public double y; public int dwell;
-	public HoverPoint(double x, double y, int dwell) { self.x = x; self.y = y; self.dwell = dwell; }
+
+/// Normalized hover target inside the Battle.net window plus dwell duration in milliseconds.
+public class HoverPoint {
+	public const f64 x;
+	public const f64 y;
+	public const i64 dwell;
+
+	public HoverPoint(f64 x, f64 y, i64 dwell) {
+		self.x = x;
+		self.y = y;
+		self.dwell = dwell;
+	}
 }
-class ProtonCapture {
-	public ProtonContext context;
-	public ProtonCapture(ProtonContext context) { self.context = context; }
 
-	class Vector<string> windowQuery() { return ["search", "--class", "battle[.]net[.]exe", "--limit", "1"]; }
+/// Drives KDE window focus, pointer hover sweeps, and Spectacle frame capture for Battle.net diagnostics.
+public class ProtonCapture {
+	public const ProtonContext context;
 
-	public void focus() { var args = ProtonCapture.windowQuery(); args.push("windowactivate"); args.push("%1"); args.push("windowraise"); args.push("%1"); self.context.execute("kdotool", args); }
+	private static Regex POSITION_RE = Regex.compile("Position:[^\n]+");
+	private static Regex GEOMETRY_RE = Regex.compile("Geometry:[^\n]+");
+	private static Regex SIGNED_NUM_RE = Regex.compile("-?[0-9]+([.][0-9]+)?");
+	private static Regex UNSIGNED_NUM_RE = Regex.compile("[0-9]+([.][0-9]+)?");
+	private static Regex SIGNED_INT_RE = Regex.compile("-?[0-9]+");
+	private static Regex ANSI_RE = Regex.compile("\u{1b}\\[[0-9;]*m");
+	private static Regex ENABLED_RE = Regex.compile("(^|[[:space:]])enabled([[:space:]]|$)");
+	private static Regex MOUSE_X_RE = Regex.compile("(^|\n)X=(-?[0-9]+)");
+	private static Regex MOUSE_Y_RE = Regex.compile("(^|\n)Y=(-?[0-9]+)");
+	private static Regex INTERVAL_RE = Regex.compile("^[0-9]+([.][0-9]+)?$");
 
-	class WindowGeometry geometry(string text) {
-		var position = Regex.findAll("-?[0-9]+([.][0-9]+)?", Regex.first("Position:[^\n]+", text));
-		var size = Regex.findAll("[0-9]+([.][0-9]+)?", Regex.first("Geometry:[^\n]+", text));
-		if (position.length != 2 || size.length != 2) { throw "Could not parse Battle.net window geometry: " + text; }
-		return WindowGeometry(Math.round(position.get(0).toFloat()), Math.round(position.get(1).toFloat()), Math.round(size.get(0).toFloat()), Math.round(size.get(1).toFloat()));
+	public ProtonCapture(ProtonContext context) {
+		self.context = context;
 	}
 
-	public WindowGeometry window() { var args = ProtonCapture.windowQuery(); args.push("getwindowgeometry"); args.push("%1"); return ProtonCapture.geometry(self.context.execute("kdotool", args, true).stdout()); }
+	private static Vector<string> windowQuery() {
+		return ["search", "--class", "battle[.]net[.]exe", "--limit", "1"];
+	}
 
-	class WindowGeometry screen(string text) {
-		var plain = Regex.replaceAll("\x1b\\[[0-9;]*m", text, "");
+	public void focus() {
+		Vector<string> args = ProtonCapture.windowQuery();
+		args.push("windowactivate");
+		args.push("%1");
+		args.push("windowraise");
+		args.push("%1");
+		self.context.execute("kdotool", args);
+	}
+
+	public static WindowGeometry geometry(string text) {
+		RegexMatch? posLine = ProtonCapture.POSITION_RE.find(text);
+		RegexMatch? sizeLine = ProtonCapture.GEOMETRY_RE.find(text);
+		Vector<RegexMatch> position = posLine != null ? ProtonCapture.SIGNED_NUM_RE.findAll(posLine.text) : [];
+		Vector<RegexMatch> size = sizeLine != null ? ProtonCapture.UNSIGNED_NUM_RE.findAll(sizeLine.text) : [];
+		if (position.length != 2 || size.length != 2) {
+			throw FormatError(f"Could not parse Battle.net window geometry: {text}");
+		}
+		f64 px = position[0].text.parseF64() || 0.0;
+		f64 py = position[1].text.parseF64() || 0.0;
+		f64 sw = size[0].text.parseF64() || 0.0;
+		f64 sh = size[1].text.parseF64() || 0.0;
+		return WindowGeometry(i64(Math.round(px)), i64(Math.round(py)), i64(Math.round(sw)), i64(Math.round(sh)));
+	}
+
+	public WindowGeometry window() {
+		Vector<string> args = ProtonCapture.windowQuery();
+		args.push("getwindowgeometry");
+		args.push("%1");
+		return ProtonCapture.geometry(self.context.execute("kdotool", args, collect = true).stdout);
+	}
+
+	public static WindowGeometry screen(string text) {
+		string plain = ProtonCapture.ANSI_RE.replaceAll(text, "");
 		WindowGeometry? first = null;
-		for chunk in Strings.split(plain, "Output:") {
-			if (!Regex.matches("(^|[[:space:]])enabled([[:space:]]|$)", chunk)) { continue; }
-			var values = Regex.findAll("-?[0-9]+", Regex.first("Geometry:[^\n]+", chunk));
-			if (values.length != 4) { continue; }
-			var output = WindowGeometry(values.get(0).toInt(), values.get(1).toInt(), values.get(2).toInt(), values.get(3).toInt());
-			if (output.x == 0 && output.y == 0) { return output; }
-			if (first == null) { first = output; }
+		for chunk in plain.split("Output:") {
+			if (!ProtonCapture.ENABLED_RE.isMatch(chunk)) {
+				continue;
+			}
+			RegexMatch? geomLine = ProtonCapture.GEOMETRY_RE.find(chunk);
+			Vector<RegexMatch> values = geomLine != null ? ProtonCapture.SIGNED_INT_RE.findAll(geomLine.text) : [];
+			if (values.length != 4) {
+				continue;
+			}
+			WindowGeometry output = WindowGeometry(
+				values[0].text.parseI64() || 0,
+				values[1].text.parseI64() || 0,
+				values[2].text.parseI64() || 0,
+				values[3].text.parseI64() || 0,
+			);
+			if (output.x == 0 && output.y == 0) {
+				return output;
+			}
+			if (first == null) {
+				first = output;
+			}
 		}
-		if (first != null) { return first; }
-		throw "Could not determine enabled display geometry from kscreen-doctor";
+		if (first != null) {
+			return first;
+		}
+		throw FormatError("Could not determine enabled display geometry from kscreen-doctor");
 	}
 
-	public Vector<int> mouse() {
-		for (int attempt = 0; attempt < 5; attempt++) {
-			var text = ChildProcess.run("kdotool", ["getmouselocation", "--shell"]).stdout();
-			var x = Regex.first("(^|\n)X=-?[0-9]+", text).trim(); var y = Regex.first("(^|\n)Y=-?[0-9]+", text).trim();
-			if (!x.isEmpty() && !y.isEmpty()) { return [Strings.split(x, "=").get(1).toInt(), Strings.split(y, "=").get(1).toInt()]; }
-			Timer.sleepMillis(50);
+	public Vector<i64> mouse() {
+		for (i64 attempt = 0; attempt < 5; attempt += 1) {
+			string text = Process.run("kdotool", ["getmouselocation", "--shell"]).stdout;
+			RegexMatch? x = ProtonCapture.MOUSE_X_RE.find(text);
+			RegexMatch? y = ProtonCapture.MOUSE_Y_RE.find(text);
+			string? gx = x?.group(2);
+			string? gy = y?.group(2);
+			if (gx != null && gy != null) {
+				i64? px = gx.parseI64();
+				i64? py = gy.parseI64();
+				if (px != null && py != null) {
+					return [px, py];
+				}
+			}
+			Clock.sleepMillis(50);
 		}
-		throw "Could not read mouse location from KWin";
+		throw StateError("Could not read mouse location from KWin");
 	}
 
-	public void move(int x, int y, WindowGeometry screen) {
-		var current = self.mouse(); int dx = x - current.get(0); int dy = y - current.get(1);
-		int distance = Math.abs(dx) > Math.abs(dy) ? Math.abs(dx) : Math.abs(dy); int steps = distance / 90 + 1; if (steps > 18) { steps = 18; }
+	public void move(i64 x, i64 y, WindowGeometry screen) {
+		Vector<i64> current = self.mouse();
+		i64 dx = x - current[0];
+		i64 dy = y - current[1];
+		i64 distance = Math.max(Math.abs(dx), Math.abs(dy));
+		i64 steps = Math.min(18, distance / 90 + 1);
 		Vector<string> actions = [];
-		for (int i = 1; i <= steps; i++) {
-			double px = (double)Math.round((float)(current.get(0) + (double)dx * i / steps)) / (screen.width > 1 ? screen.width - 1 : 1);
-			double py = (double)Math.round((float)(current.get(1) + (double)dy * i / steps)) / (screen.height > 1 ? screen.height - 1 : 1);
-			if (px < 0) { px = 0; } if (px > 1) { px = 1; } if (py < 0) { py = 0; } if (py > 1) { py = 1; }
+		f64 denomW = f64(screen.width > 1 ? screen.width - 1 : 1);
+		f64 denomH = f64(screen.height > 1 ? screen.height - 1 : 1);
+		for (i64 i = 1; i <= steps; i += 1) {
+			f64 px = Math.clamp(Math.round(f64(current[0]) + f64(dx) * f64(i) / f64(steps)) / denomW, 0.0, 1.0);
+			f64 py = Math.clamp(Math.round(f64(current[1]) + f64(dy) * f64(i) / f64(steps)) / denomH, 0.0, 1.0);
 			actions.push(f"mouseto {px} {py}");
 		}
-		self.context.execute("dotool", [], input=actions.join("\n") + "\n"); Timer.sleepMillis(30);
+		self.context.execute("dotool", [], input = f"{string.join(actions, "\n")}\n");
+		Clock.sleepMillis(30);
 	}
 
-	class Vector<HoverPoint> points(string profile) {
-		if (profile == "chat") { return [HoverPoint(.86,.14,220), HoverPoint(.86,.22,220), HoverPoint(.86,.30,220), HoverPoint(.86,.38,220), HoverPoint(.86,.46,220), HoverPoint(.86,.54,220), HoverPoint(.86,.62,220), HoverPoint(.72,.22,220)]; }
-		if (profile == "main") { return [HoverPoint(.24,.24,180), HoverPoint(.42,.27,180), HoverPoint(.62,.31,180), HoverPoint(.75,.41,180), HoverPoint(.35,.58,180), HoverPoint(.55,.63,180), HoverPoint(.70,.72,180)]; }
-		if (profile == "battle-net") { return [HoverPoint(.86,.18,180), HoverPoint(.86,.26,180), HoverPoint(.86,.34,180), HoverPoint(.86,.45,180), HoverPoint(.86,.56,180), HoverPoint(.30,.30,150), HoverPoint(.48,.34,150), HoverPoint(.66,.38,150), HoverPoint(.37,.61,150), HoverPoint(.58,.67,150), HoverPoint(.72,.75,150)]; }
-		throw f"Unknown hover profile: {profile}";
+	public static Vector<HoverPoint> points(string profile) {
+		if (profile == "chat") {
+			return [
+				HoverPoint(0.86, 0.14, 220),
+				HoverPoint(0.86, 0.22, 220),
+				HoverPoint(0.86, 0.30, 220),
+				HoverPoint(0.86, 0.38, 220),
+				HoverPoint(0.86, 0.46, 220),
+				HoverPoint(0.86, 0.54, 220),
+				HoverPoint(0.86, 0.62, 220),
+				HoverPoint(0.72, 0.22, 220),
+			];
+		}
+		if (profile == "main") {
+			return [
+				HoverPoint(0.24, 0.24, 180),
+				HoverPoint(0.42, 0.27, 180),
+				HoverPoint(0.62, 0.31, 180),
+				HoverPoint(0.75, 0.41, 180),
+				HoverPoint(0.35, 0.58, 180),
+				HoverPoint(0.55, 0.63, 180),
+				HoverPoint(0.70, 0.72, 180),
+			];
+		}
+		if (profile == "battle-net") {
+			return [
+				HoverPoint(0.86, 0.18, 180),
+				HoverPoint(0.86, 0.26, 180),
+				HoverPoint(0.86, 0.34, 180),
+				HoverPoint(0.86, 0.45, 180),
+				HoverPoint(0.86, 0.56, 180),
+				HoverPoint(0.30, 0.30, 150),
+				HoverPoint(0.48, 0.34, 150),
+				HoverPoint(0.66, 0.38, 150),
+				HoverPoint(0.37, 0.61, 150),
+				HoverPoint(0.58, 0.67, 150),
+				HoverPoint(0.72, 0.75, 150),
+			];
+		}
+		throw InvalidArgumentError(f"Unknown hover profile: {profile}");
 	}
 
 	public void screenshot(string output, string mode) {
-		if (mode == "full" && Environment.get("PROTON_ALLOW_FULL_DESKTOP_CAPTURE", "") != "1") { throw "Full desktop capture is disabled; set PROTON_ALLOW_FULL_DESKTOP_CAPTURE=1 to override"; }
-		var modes = ["full", "active", "current", "cursor"]; var flags = ["-f", "-a", "-m", "-u"]; int index = modes.indexOf(mode);
-		if (index < 0) { throw f"Unknown capture mode: {mode}"; }
-		FileSystem.mkdirp(PathTools.dirname(output));
-		var locked = AdvisoryFileLock.acquire("/tmp/battlenet-screenshot.lock", true);
-		if (!locked.ok()) { throw "Cannot acquire screenshot lock"; }
-		var lock = locked.value(); var detail = "";
-		for (int attempt = 0; attempt < 3; attempt++) {
-			FileSystem.removeIfExists(output); var result = ChildProcess.run("spectacle", ["-b", "-n", flags.get(index), "-o", output]);
-			if (result.ok() && FileSystem.isFile(output) && FileSystem.readBytes(output).length > 0) { lock.close(); return; }
-			detail = result.stderr().isEmpty() ? result.stdout() : result.stderr(); Timer.sleepMillis(150);
+		if (mode == "full" && Env.getOr("PROTON_ALLOW_FULL_DESKTOP_CAPTURE", "") != "1") {
+			throw StateError("Full desktop capture is disabled; set PROTON_ALLOW_FULL_DESKTOP_CAPTURE=1 to override");
 		}
-		lock.close(); throw f"Screenshot failed: {output}: {detail}";
+		Vector<string> modes = ["full", "active", "current", "cursor"];
+		Vector<string> flags = ["-f", "-a", "-m", "-u"];
+		i64 index = modes.indexOf(mode);
+		if (index < 0) {
+			throw InvalidArgumentError(f"Unknown capture mode: {mode}");
+		}
+		Directory.createAll(Path.parent(output));
+		ProtonFileLock? lock = protonLockAcquire("/tmp/battlenet-screenshot.lock", true);
+		if (lock == null) {
+			throw StateError("Cannot acquire screenshot lock");
+		}
+		try {
+			string detail = "";
+			for (i64 attempt = 0; attempt < 3; attempt += 1) {
+				ProtonContext.removeIfExists(output);
+				ProcessOutput result = Process.run("spectacle", ["-b", "-n", flags[index], "-o", output]);
+				if (result.isSuccess && ProtonContext.isFile(output) && File.readBytes(output).length > 0) {
+					return;
+				}
+				detail = result.stderr.isEmpty ? result.stdout : result.stderr;
+				Clock.sleepMillis(150);
+			}
+			throw StateError(f"Screenshot failed: {output}: {detail}");
+		} finally {
+			lock.close();
+		}
 	}
 
 	public void frames(ProtonOptions options) {
-		var directory = options.get("--output-dir", "/tmp/battlenet-" + options.command);
-		int count = options.number("--count", options.command == "hover-frames" ? 48 : 24);
-		var intervalText = options.get("--interval", options.command == "hover-frames" ? "0.08" : "0.15");
-		if (!Regex.fullMatch("[0-9]+([.][0-9]+)?", intervalText)) { throw "--interval must be nonnegative"; }
-		int interval = (int)(intervalText.toDouble() * 1000); var extension = options.get("--format", "jpg");
-		if (!["png", "jpg"].contains(extension)) { throw "--format must be png or jpg"; }
-		FileSystem.mkdirp(directory);
-		for name in FileSystem.listDir(directory) { if (name.startsWith("frame-") && name.contains(".")) { FileSystem.removeIfExists(directory + "/" + name); } }
-		for (int i = 0; i < count; i++) {
-			var number = f"{i}"; while (number.length < 3) { number = "0" + number; }
-			self.screenshot(directory + "/frame-" + number + "." + extension, options.get("--mode", "active"));
-			if (interval > 0) { Timer.sleepMillis(interval); }
+		string directory = options.get("--output-dir", f"/tmp/battlenet-{options.command}");
+		i64 count = options.number("--count", options.command == "hover-frames" ? 48 : 24);
+		string intervalText = options.get("--interval", options.command == "hover-frames" ? "0.08" : "0.15");
+		f64? parsedInterval = intervalText.parseF64();
+		if (!ProtonCapture.INTERVAL_RE.isMatch(intervalText) || parsedInterval == null) {
+			throw InvalidArgumentError("--interval must be nonnegative");
 		}
-		print("frames: " + directory);
+		i64 interval = i64(parsedInterval * 1000.0);
+		string extension = options.get("--format", "jpg");
+		if (extension != "png" && extension != "jpg") {
+			throw InvalidArgumentError("--format must be png or jpg");
+		}
+		Directory.createAll(directory);
+		for entry in Directory.list(directory) {
+			if (entry.name.startsWith("frame-") && entry.name.contains(".")) {
+				ProtonContext.removeIfExists(entry.path);
+			}
+		}
+		for (i64 i = 0; i < count; i += 1) {
+			string number = f"{i}";
+			while (number.length < 3) {
+				number = f"0{number}";
+			}
+			self.screenshot(f"{directory}/frame-{number}.{extension}", options.get("--mode", "active"));
+			if (interval > 0) {
+				Clock.sleepMillis(interval);
+			}
+		}
+		Console.print(f"frames: {directory}");
 	}
 
 	public void hover(ProtonOptions options) {
-		self.focus(); var window = self.window(); var desktop = ProtonCapture.screen(self.context.execute("kscreen-doctor", ["-o"], true).stdout());
-		var points = ProtonCapture.points(options.get("--profile", "battle-net"));
-		int motion = protonForkChild(); if (motion < 0) { throw "Cannot start hover motion"; }
-		if (motion == 0) {
-			try { while (true) { for point in points { self.move((int)(window.x + window.width * point.x), (int)(window.y + window.height * point.y), desktop); Timer.sleepMillis(point.dwell); } } }
-			catch (string error) { Console.error(f"hover motion: {error}"); }
-			protonExitChild(1);
+		self.focus();
+		WindowGeometry window = self.window();
+		WindowGeometry desktop = ProtonCapture.screen(self.context.execute("kscreen-doctor", ["-o"], collect = true).stdout);
+		string profile = options.get("--profile", "battle-net");
+		Vector<HoverPoint> targets = ProtonCapture.points(profile);
+		Vector<i64> xs = [];
+		Vector<i64> ys = [];
+		Vector<i64> dwells = [];
+		for pt in targets {
+			xs.push(i64(f64(window.x) + f64(window.width) * pt.x));
+			ys.push(i64(f64(window.y) + f64(window.height) * pt.y));
+			dwells.push(pt.dwell);
 		}
-		try { self.frames(options); }
-		finally { protonStopChild(motion); }
+		i64 screenW = desktop.width;
+		i64 screenH = desktop.height;
+		Atomic<bool> stopMotion = Atomic<bool>(false);
+		VoidTask motion = spawn(() => {
+			try {
+				ProtonCapture worker = ProtonCapture(ProtonContext());
+				WindowGeometry scr = WindowGeometry(0, 0, screenW, screenH);
+				while (!stopMotion.get()) {
+					for (i64 i = 0; i < xs.length && !stopMotion.get(); i += 1) {
+						worker.move(xs[i], ys[i], scr);
+						Clock.sleepMillis(dwells[i]);
+					}
+				}
+			} catch (IError error) {
+				Console.printError(f"hover motion: {error.message()}");
+			}
+		});
+		try {
+			self.frames(options);
+		} finally {
+			stopMotion.set(true);
+			motion.join();
+		}
 	}
 
 	public void launch(ProtonOptions options) {
-		ProtonWine(self.context).use(); var runtime = ProtonRuntime(self.context); var environment = runtime.environment(options);
-		runtime.cleanup(environment); runtime.resetLog();
-		var log = options.get("--log", "/tmp/battlenet-" + options.command + ".wrapper.log"); var child = runtime.start(log, environment);
+		ProtonWine(self.context).use();
+		ProtonRuntime runtime = ProtonRuntime(self.context);
+		Vector<string> environment = runtime.environment(options);
+		runtime.cleanup(environment);
+		runtime.resetLog();
+		string log = options.get("--log", f"/tmp/battlenet-{options.command}.wrapper.log");
+		ProtonChild child = runtime.start(log, environment);
 		try {
-			Timer.sleepMillis(options.number("--delay", 8) * 1000); self.focus();
-			if (options.command == "capture") { var path = options.get("--output", "/tmp/battlenet-capture.png"); self.screenshot(path, options.get("--mode", "active")); print("screenshot: " + path); }
-			else { self.frames(options); }
-		} catch (string error) { child.stop(); runtime.cleanup(environment); throw error; }
-		child.stop(); runtime.cleanup(environment); runtime.collectLog(log); print("log: " + log);
+			Clock.sleepMillis(options.number("--delay", 8) * 1000);
+			self.focus();
+			if (options.command == "capture") {
+				string path = options.get("--output", "/tmp/battlenet-capture.png");
+				self.screenshot(path, options.get("--mode", "active"));
+				Console.print(f"screenshot: {path}");
+			} else {
+				self.frames(options);
+			}
+		} catch (IError error) {
+			child.stop();
+			runtime.cleanup(environment);
+			throw error;
+		}
+		child.stop();
+		runtime.cleanup(environment);
+		runtime.collectLog(log);
+		Console.print(f"log: {log}");
 	}
 
 	public void analyze(ProtonOptions options) {
-		var directory = options.get("--output-dir", "/tmp/battlenet-grab-frames"); Vector<string> frames = [];
-		for name in FileSystem.listDir(directory) { if (name.startsWith("frame-") && name.contains(".")) { frames.push(name); } }
-		frames = frames.sorted(); if (frames.length < 2) { throw f"Need at least two frames in {directory}"; }
-		for (int i = 1; i < frames.length; i++) {
-			var previous = frames.get(i - 1); var current = frames.get(i);
-			var result = ChildProcess.run("compare", ["-metric", "AE", directory + "/" + previous, directory + "/" + current, "null:"]);
-			var value = (result.stderr().isEmpty() ? result.stdout() : result.stderr()).trim(); if (value.isEmpty()) { value = "0"; }
-			if (result.code > 1) { throw "ImageMagick compare failed: " + value; }
-			if (options.flag("--all") || (value != "0" && value != "0.0")) { print(previous + "->" + current + ": " + value); }
+		string directory = options.get("--output-dir", "/tmp/battlenet-grab-frames");
+		Vector<string> frames = [];
+		for entry in Directory.list(directory) {
+			if (entry.name.startsWith("frame-") && entry.name.contains(".")) {
+				frames.push(entry.name);
+			}
+		}
+		frames.sort();
+		if (frames.length < 2) {
+			throw StateError(f"Need at least two frames in {directory}");
+		}
+		for (i64 i = 1; i < frames.length; i += 1) {
+			string previous = frames[i - 1];
+			string current = frames[i];
+			ProcessOutput result = Process.run("compare", ["-metric", "AE", f"{directory}/{previous}", f"{directory}/{current}", "null:"]);
+			string value = (result.stderr.isEmpty ? result.stdout : result.stderr).trim();
+			if (value.isEmpty) {
+				value = "0";
+			}
+			if (result.exitCode > 1) {
+				throw StateError(f"ImageMagick compare failed: {value}");
+			}
+			if (options.flag("--all") || (value != "0" && value != "0.0")) {
+				Console.print(f"{previous}->{current}: {value}");
+			}
 		}
 	}
 }

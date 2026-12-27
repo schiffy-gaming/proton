@@ -1,0 +1,3 @@
+[package]
+name = "ProtonCommandFixture"
+stdlib = ["Library.Core", "Library.System", "Library.Testing"]

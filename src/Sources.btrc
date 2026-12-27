@@ -1,59 +1,132 @@
-import ./Wine.btrc;
+//! Patch series hygiene checks and Wine source tree drift detection/reset.
 
-class ProtonSources {
-	public ProtonContext context;
-	public ProtonSources(ProtonContext context) { self.context = context; }
+import Library.System.{Directory, File, Path, Process};
+import Proton.{Context, Wine};
 
-	class void walk(string root, string relative, Vector<string> result) {
-		for name in FileSystem.listDir(PathTools.join(root, relative)) {
-			if (name == ".git") { continue; }
-			var child = relative.isEmpty() ? name : relative + "/" + name;
-			if (FileSystem.isDir(root + "/" + child) && !FileSystem.isSymlink(root + "/" + child)) { ProtonSources.walk(root, child, result); }
-			else if (FileSystem.isFile(root + "/" + child)) { result.push(child); }
+/// Validates patch files under `resources/patches/` and compares the editable Wine tree against Nix's patched source.
+public class ProtonSources {
+	public const ProtonContext context;
+
+	public ProtonSources(ProtonContext context) {
+		self.context = context;
+	}
+
+	private static void walk(string root, string relative, Vector<string> result) {
+		string dir = relative.isEmpty ? root : Path.join(root, relative);
+		Vector<DirEntry> entries = [];
+		try {
+			entries = Directory.list(dir);
+		} catch (IError ignored) {
+			return;
+		}
+		for entry in entries {
+			if (entry.name == ".git") {
+				continue;
+			}
+			string child = relative.isEmpty ? entry.name : f"{relative}/{entry.name}";
+			if (entry.isDirectory && !entry.isSymlink) {
+				ProtonSources.walk(root, child, result);
+			} else if (entry.isFile) {
+				result.push(child);
+			}
 		}
 	}
 
 	public void patchLint() {
-		var root = self.context.directory + "/resources/patches";
-		Vector<string> paths = []; ProtonSources.walk(root, "", paths); bool failed = false;
-		for path in paths.sorted() {
-			if (!path.endsWith(".patch")) { continue; }
-			var text = Path.readAll(root + "/" + path); Vector<string> problems = [];
-			var bytes = FileSystem.readBytes(root + "/" + path);
-			for (int i = 0; i < bytes.length; i++) { if (bytes.get(i) > 127) { problems.push("non-ASCII byte"); break; } }
-			if (text.startsWith("From 0000000000000000000000000000000000000000 ")) { problems.push("placeholder From hash"); }
-			if (Strings.split(text, "Signed-off-by: Alexander Schiffhauer <alexander.schiffhauer@gmail.com>").length != 2) { problems.push("unexpected Signed-off-by count"); }
-			if (text.contains("\r")) { problems.push("CRLF line ending"); }
-			for name in ["scwhine", "schwine"] { if (text.contains(name)) { problems.push("local project name in patch: " + name); } }
-			for problem in problems { print(path + ": " + problem); failed = true; }
+		string root = f"{self.context.directory}/resources/patches";
+		Vector<string> paths = [];
+		ProtonSources.walk(root, "", paths);
+		paths.sort();
+		bool failed = false;
+		for path in paths {
+			if (!path.endsWith(".patch")) {
+				continue;
+			}
+			string full = f"{root}/{path}";
+			string text = File.readText(full);
+			Vector<string> problems = [];
+			MemoryRange<u8> bytes = File.readBytes(full);
+			for (i64 i = 0; i < bytes.length; i += 1) {
+				if (bytes[i] > 127) {
+					problems.push("non-ASCII byte");
+					break;
+				}
+			}
+			if (text.startsWith("From 0000000000000000000000000000000000000000 ")) {
+				problems.push("placeholder From hash");
+			}
+			if (text.split("Signed-off-by: Alexander Schiffhauer <alexander.schiffhauer@gmail.com>").length != 2) {
+				problems.push("unexpected Signed-off-by count");
+			}
+			if (text.contains("\r")) {
+				problems.push("CRLF line ending");
+			}
+			for name in ["scwhine", "schwine"] {
+				if (text.contains(name)) {
+					problems.push(f"local project name in patch: {name}");
+				}
+			}
+			for problem in problems {
+				Console.print(f"{path}: {problem}");
+				failed = true;
+			}
 		}
-		if (failed) { throw "Patch lint failed"; } print("patch lint passed");
+		if (failed) {
+			throw StateError("Patch lint failed");
+		}
+		Console.print("patch lint passed");
 	}
 
 	public void drift(bool reset) {
-		var c = self.context; var packaged = c.nixPath("passthru.wineSource");
-		if (!FileSystem.exists(c.source() + "/.git")) { print("source matches packaged patch source"); return; }
-		Vector<string> paths = []; ProtonSources.walk(packaged, "", paths);
-		for options in ["tracked", "untracked"] {
-			var args = ["-C", c.source(), "ls-files"];
-			if (options == "untracked") { args.push("--others"); args.push("--exclude-standard"); }
-			for path in ProtonContext.lines(c.execute("git", args, true).stdout()) { if (!paths.contains(path)) { paths.push(path); } }
+		ProtonContext c = self.context;
+		string packaged = c.nixPath("passthru.wineSource");
+		if (!File.exists(f"{c.source()}/.git")) {
+			Console.print("source matches packaged patch source");
+			return;
 		}
+		Vector<string> paths = [];
+		ProtonSources.walk(packaged, "", paths);
+		for kind in ["tracked", "untracked"] {
+			Vector<string> args = ["-C", c.source(), "ls-files"];
+			if (kind == "untracked") {
+				args.push("--others");
+				args.push("--exclude-standard");
+			}
+			for path in ProtonContext.lines(c.execute("git", args, collect = true).stdout) {
+				if (!paths.contains(path)) {
+					paths.push(path);
+				}
+			}
+		}
+		paths.sort();
 		bool changed = false;
-		for relative in paths.sorted() {
-			var original = packaged + "/" + relative; var edited = c.source() + "/" + relative;
-			if (FileSystem.isFile(original) && FileSystem.isFile(edited) && ChildProcess.run("cmp", ["-s", "--", original, edited]).ok()) { continue; }
-			if (!FileSystem.exists(original) && !FileSystem.exists(edited)) { continue; }
-			changed = true; print("wine: " + relative);
+		for relative in paths {
+			string original = f"{packaged}/{relative}";
+			string edited = f"{c.source()}/{relative}";
+			if (ProtonContext.isFile(original) && ProtonContext.isFile(edited) && Process.runStatus("cmp", ["-s", "--", original, edited]) == 0) {
+				continue;
+			}
+			if (!File.exists(original) && !File.exists(edited)) {
+				continue;
+			}
+			changed = true;
+			Console.print(f"wine: {relative}");
 			if (reset) {
-				if (FileSystem.exists(original)) { c.copy(original, edited); }
-				else if (ProtonContext.exists(edited)) { c.execute("rm", ["-rf", "--", edited]); }
+				if (File.exists(original)) {
+					c.copy(original, edited);
+				} else if (ProtonContext.exists(edited)) {
+					c.execute("rm", ["-rf", "--", edited]);
+				}
 			}
 		}
 		if (reset) {
-			for relative in ProtonContext.lines(c.execute("git", ["-C", c.source(), "ls-files", "--others", "--exclude-standard"], true).stdout()) { c.execute("rm", ["-rf", "--", c.source() + "/" + relative]); }
-			ProtonWine(c).gitBaseline("baseline: current wine patch series", true);
-		} else if (changed) { throw "Source differs from packaged patch source"; }
-		print(reset ? "source reset to packaged patch source" : "source matches packaged patch source");
+			for relative in ProtonContext.lines(c.execute("git", ["-C", c.source(), "ls-files", "--others", "--exclude-standard"], collect = true).stdout) {
+				c.execute("rm", ["-rf", "--", f"{c.source()}/{relative}"]);
+			}
+			ProtonWine(c).gitBaseline("baseline: current wine patch series", refresh = true);
+		} else if (changed) {
+			throw StateError("Source differs from packaged patch source");
+		}
+		Console.print(reset ? "source reset to packaged patch source" : "source matches packaged patch source");
 	}
 }

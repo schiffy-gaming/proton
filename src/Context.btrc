@@ -1,157 +1,341 @@
-import Library.System.FileSystem;
-import Library.System.Platform;
-import Library.System.Process;
-import Library.Core.Text.Regex;
+//! CLI options and repository/environment context for `proton-dev`, `proton-build`, and `proton-install`.
 
-class ProtonOptions {
+import Library.Core.Data.JSON;
+import Library.Core.Text.Regex;
+import Library.System.{Directory, Env, File, Path, Process, ShellWords};
+
+/// Parsed option map, positional arguments, and `--env KEY=VALUE` overrides.
+public class ProtonOptions {
 	public string command;
-	public JSONValue values = JSONValue.makeObject();
+	public Map<string, string> values = {};
 	public Vector<string> positional = [];
 	public Vector<string> environment = [];
+
+	private static Vector<string> FLAG_OPTIONS = ["--force", "--force-configure", "--keep-running", "--focus", "--all", "--help"];
+	private static Vector<string> VALUE_OPTIONS = [
+		"--jobs",
+		"--seconds",
+		"--log",
+		"--wine",
+		"--wine64",
+		"--wine32",
+		"--trace",
+		"--winedebug",
+		"--env",
+		"--delay",
+		"--mode",
+		"--output",
+		"--count",
+		"--interval",
+		"--format",
+		"--output-dir",
+		"--profile",
+	];
+	private static Regex DIGITS_RE = Regex.compile("^[0-9]+$");
+
 	public ProtonOptions(Vector<string> arguments) {
-		self.command = arguments.isEmpty() ? "help" : arguments.get(0);
-		for (int i = 1; i < arguments.length; i++) {
-			var value = arguments.get(i);
-			if (value == "--") { for (int rest = i + 1; rest < arguments.length; rest++) { self.positional.push(arguments.get(rest)); } break; }
-			var inlineValue = ""; bool inlineOption = value.startsWith("--") && value.contains("=");
-			if (inlineOption) { int separator = value.find("=", 0); inlineValue = value.substring(separator + 1, value.length - separator - 1); value = value.substring(0, separator); }
-			if (["--force", "--force-configure", "--keep-running", "--focus", "--all", "--help"].contains(value)) {
-				if (inlineOption) { throw f"{value} does not take a value"; }
-				self.values.set(value, JSONValue.makeString("1"));
+		self.command = arguments.isEmpty ? "help" : arguments[0];
+		for (i64 i = 1; i < arguments.length; i += 1) {
+			string value = arguments[i];
+			if (value == "--") {
+				for (i64 rest = i + 1; rest < arguments.length; rest += 1) {
+					self.positional.push(arguments[rest]);
+				}
+				break;
+			}
+			string inlineValue = "";
+			bool inlineOption = value.startsWith("--") && value.contains("=");
+			if (inlineOption) {
+				i64 separator = value.indexOf("=");
+				inlineValue = value.sliceFrom(separator + 1);
+				value = value.slice(0, separator);
+			}
+			if (ProtonOptions.FLAG_OPTIONS.contains(value)) {
+				if (inlineOption) {
+					throw InvalidArgumentError(f"{value} does not take a value");
+				}
+				self.values[value] = "1";
 			} else if (value.startsWith("--")) {
-				if (!["--jobs", "--seconds", "--log", "--wine", "--wine64", "--wine32", "--trace", "--winedebug", "--env", "--delay", "--mode", "--output", "--count", "--interval", "--format", "--output-dir", "--profile"].contains(value)) { throw f"Unknown option: {value}"; }
-				if (!inlineOption && ++i >= arguments.length) { throw f"Missing value for {value}"; }
-				var argument = inlineOption ? inlineValue : arguments.get(i);
-				if (value == "--env") { self.environment.push(argument); }
-				else { self.values.set(value, JSONValue.makeString(argument)); }
-			} else { self.positional.push(value); }
+				if (!ProtonOptions.VALUE_OPTIONS.contains(value)) {
+					throw InvalidArgumentError(f"Unknown option: {value}");
+				}
+				if (!inlineOption) {
+					i += 1;
+					if (i >= arguments.length) {
+						throw InvalidArgumentError(f"Missing value for {value}");
+					}
+				}
+				string argument = inlineOption ? inlineValue : arguments[i];
+				if (value == "--env") {
+					self.environment.push(argument);
+				} else {
+					self.values[value] = argument;
+				}
+			} else {
+				self.positional.push(value);
+			}
 		}
 	}
 
-	public string get(string name, string fallback = "") { return self.values.has(name) ? self.values.get(name).asString() : fallback; }
+	public string get(string name, string fallback = "") {
+		string? found = self.values[name];
+		return found != null ? found : fallback;
+	}
 
-	public bool flag(string name) { return self.values.has(name); }
+	public bool flag(string name) {
+		return self.values[name] != null;
+	}
 
-	public int number(string name, int fallback) {
-		if (!self.values.has(name)) { return fallback; }
-		var value = self.get(name);
-		if (!Regex.fullMatch("[0-9]+", value) || value.toInt() < 0) { throw f"{name} requires a nonnegative integer"; }
-		return value.toInt();
+	public i64 number(string name, i64 fallback) {
+		string? raw = self.values[name];
+		if (raw == null) {
+			return fallback;
+		}
+		i64? parsed = raw.parseI64();
+		if (!ProtonOptions.DIGITS_RE.isMatch(raw) || parsed == null || parsed < 0) {
+			throw InvalidArgumentError(f"{name} requires a nonnegative integer");
+		}
+		return parsed;
 	}
 }
 
-class ProtonContext {
+/// Repository paths, Nix evaluation helpers, and filesystem utilities for the Proton dev tools.
+public class ProtonContext {
 	public string root;
 	public string directory;
 	public string version;
 	public string toolName;
 	public string home;
 	public string devRoot;
+
+	private static Regex TOOL_VERSION_RE = Regex.compile("toolVersion[[:space:]]*=[[:space:]]*\"([^\"]+)\"");
+
 	public ProtonContext() {
-		// This repository: where nix/package.nix, the patches and the flake are. The tools are run from it.
-		self.directory = PathTools.absolute(Environment.get("PROTON_ROOT", Platform.currentDirectory()));
-		if (!FileSystem.exists(self.directory + "/nix/package.nix")) { throw f"{self.directory} is not a proton checkout: run from one, or set PROTON_ROOT"; }
-		self.root = self.directory;
-		var declaration = Regex.first("toolVersion[[:space:]]*=[[:space:]]*\"[^\"]+\"", Path.readAll(self.directory + "/nix/package.nix"));
-		var parts = Strings.split(declaration, "\"");
-		if (parts.length < 2) { throw "toolVersion is missing from nix/package.nix"; }
-		self.version = parts.get(1); self.toolName = "proton-" + self.version;
-		self.home = Environment.get("HOME", "");
-		if (self.home.isEmpty()) { throw "HOME is not set"; }
-		self.devRoot = Environment.get("PROTON_DEV_ROOT", self.directory + "/build");
+		string rawDir = Env.getOr("PROTON_ROOT", Directory.current());
+		string dir = Path.isAbsolute(rawDir) ? Path.normalize(rawDir) : Path.normalize(Path.join(Directory.current(), rawDir));
+		if (!File.exists(f"{dir}/nix/package.nix")) {
+			throw StateError(f"{dir} is not a proton checkout: run from one, or set PROTON_ROOT");
+		}
+		RegexMatch? found = ProtonContext.TOOL_VERSION_RE.find(File.readText(f"{dir}/nix/package.nix"));
+		string? version = found?.group(1);
+		if (version == null || version.isEmpty) {
+			throw FormatError("toolVersion is missing from nix/package.nix");
+		}
+		string home = Env.getOr("HOME", "");
+		if (home.isEmpty) {
+			throw StateError("HOME is not set");
+		}
+		self.directory = dir;
+		self.root = dir;
+		self.version = version;
+		self.toolName = f"proton-{version}";
+		self.home = home;
+		self.devRoot = Env.getOr("PROTON_DEV_ROOT", f"{dir}/build");
 	}
 
-	public string tool() { return self.home + "/.local/share/Steam/compatibilitytools.d/" + self.toolName; }
+	public string tool() {
+		return f"{self.home}/.local/share/Steam/compatibilitytools.d/{self.toolName}";
+	}
 
-	public string devTool() { return self.tool() + "-dev"; }
+	public string devTool() {
+		return f"{self.tool()}-dev";
+	}
 
-	public string source() { return self.devRoot + "/wine"; }
+	public string source() {
+		return f"{self.devRoot}/wine";
+	}
 
-	public string build(string target) { return self.devRoot + "/wine" + target; }
+	public string build(string target) {
+		return f"{self.devRoot}/wine{target}";
+	}
 
-	public string saved() { return self.devRoot + "/.store-target"; }
+	public string saved() {
+		return f"{self.devRoot}/.store-target";
+	}
 
-	public string prefix() { return self.home + "/Games/Battle.net/prefix"; }
+	public string prefix() {
+		return f"{self.home}/Games/Battle.net/prefix";
+	}
 
-	public string logDirectory() { return Environment.get("XDG_RUNTIME_DIR", "/tmp") + "/battlenet-proton"; }
+	public string logDirectory() {
+		return f"{Env.getOr("XDG_RUNTIME_DIR", "/tmp")}/battlenet-proton";
+	}
 
-	public string log() { return self.logDirectory() + "/steam-battlenet.log"; }
+	public string log() {
+		return f"{self.logDirectory()}/steam-battlenet.log";
+	}
 
-	public string launcher() { return self.prefix() + "/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe"; }
+	public string launcher() {
+		return f"{self.prefix()}/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe";
+	}
 
-	public ExecResult execute(string program, Vector<string> arguments, bool collect = false, bool check = true, string cwd = "", Vector<string> environment = [], string input = "") {
-		print("+ " + ChildProcess.render(program, arguments));
-		var result = ChildProcess.run(program, arguments, cwd=cwd, environment=environment, stdinData=input, stdout=collect ? COMMAND_OUTPUT_COLLECT : COMMAND_OUTPUT_STREAM, stderr=COMMAND_OUTPUT_STREAM, foreground=!collect, stdinMode=input.isEmpty() && !collect ? CHILD_STDIN_INHERIT : CHILD_STDIN_NULL);
-		if (check && !result.ok()) { throw f"{program} failed with status {result.code}"; }
+	public static Map<string, string>? envMap(Vector<string> entries) {
+		if (entries.isEmpty) {
+			return null;
+		}
+		Map<string, string> out = {};
+		for entry in entries {
+			i64 split = entry.indexOf("=");
+			if (split > 0) {
+				out[entry.slice(0, split)] = entry.sliceFrom(split + 1);
+			}
+		}
+		return out;
+	}
+
+	public ProcessOutput execute(string program, Vector<string> arguments, bool collect = false, bool check = true, string cwd = "", Vector<string> environment = [], string input = "") {
+		Vector<string> full = [program];
+		full.extend(arguments);
+		Console.print(f"+ {ShellWords.join(full)}");
+		string? dir = cwd.isEmpty ? null : cwd;
+		Map<string, string>? env = ProtonContext.envMap(environment);
+		ProcessOutput result = input.isEmpty ? Process.run(program, arguments, env = env, cwd = dir, shareStdin = !collect) : Process.run(program, arguments, env = env, cwd = dir, stdinData = input.toBytes());
+		if (!collect) {
+			if (!result.stdout.isEmpty) {
+				Console.print(result.stdout.endsWith("\n") ? result.stdout.slice(0, result.stdout.length - 1) : result.stdout);
+			}
+			if (!result.stderr.isEmpty) {
+				Console.printError(result.stderr.endsWith("\n") ? result.stderr.slice(0, result.stderr.length - 1) : result.stderr);
+			}
+		}
+		if (check && !result.isSuccess) {
+			throw StateError(f"{program} failed with status {result.exitCode}");
+		}
 		return result;
 	}
 
-	class string quote(string value) { return "'" + value.replace("'", "'\\''") + "'"; }
+	public static string quote(string value) {
+		return f"'{value.replace("'", "'\\''")}'";
+	}
 
-	class string shellCommand(string program, Vector<string> arguments) {
-		var result = ProtonContext.quote(program);
-		for argument in arguments { result = result + " " + ProtonContext.quote(argument); }
-		return result;
+	public static string shellCommand(string program, Vector<string> arguments) {
+		StringBuilder out = StringBuilder();
+		out.append(ProtonContext.quote(program));
+		for argument in arguments {
+			out.append(" ");
+			out.append(ProtonContext.quote(argument));
+		}
+		return out.toString();
 	}
 
 	public void shell(Vector<string> arguments, string target = "64", string cwd = "", Vector<string> environment = []) {
-		var command = ProtonContext.shellCommand(arguments.get(0), arguments.slice(1, arguments.length));
-		if (!cwd.isEmpty()) { command = "cd " + ProtonContext.quote(cwd) + " && " + command; }
-		if (target == "64" && Environment.get("PROTON_IN_DEV_SHELL", "") == "1") {
-			self.execute(arguments.get(0), arguments.slice(1, arguments.length), cwd=cwd, environment=environment);
+		Vector<string> rest = [];
+		for (i64 i = 1; i < arguments.length; i += 1) {
+			rest.push(arguments[i]);
+		}
+		string command = ProtonContext.shellCommand(arguments[0], rest);
+		if (!cwd.isEmpty) {
+			command = f"cd {ProtonContext.quote(cwd)} && {command}";
+		}
+		if (target == "64" && Env.getOr("PROTON_IN_DEV_SHELL", "") == "1") {
+			self.execute(arguments[0], rest, cwd = cwd, environment = environment);
 		} else {
-			self.execute("nix-shell", [self.directory + "/nix/dev-shell.nix", "--argstr", "protonRoot", self.directory, "--argstr", "target", target, "--run", command], environment=environment);
+			self.execute("nix-shell", [f"{self.directory}/nix/dev-shell.nix", "--argstr", "protonRoot", self.directory, "--argstr", "target", target, "--run", command], environment = environment);
 		}
 	}
-	// The directory with the 32-bit WineASIO files, which this repository does not hold: the package takes it as
-	// `extraFiles`, and a development tool is given it here.
+
+	/// The directory with the 32-bit WineASIO files, which this repository does not hold.
 	public string extraFiles() {
-		var directory = Environment.get("PROTON_EXTRA_FILES", "");
-		if (directory.isEmpty()) { throw "Set PROTON_EXTRA_FILES to the directory with wineasio32.dll and wineasio32.dll.so"; }
-		return PathTools.absolute(directory);
+		string directory = Env.getOr("PROTON_EXTRA_FILES", "");
+		if (directory.isEmpty) {
+			throw StateError("Set PROTON_EXTRA_FILES to the directory with wineasio32.dll and wineasio32.dll.so");
+		}
+		return Path.isAbsolute(directory) ? Path.normalize(directory) : Path.normalize(Path.join(Directory.current(), directory));
 	}
 
 	public string expression(string attr, bool package = true) {
-		var quotedRoot = JSONValue.makeString("git+file://" + self.root).stringify();
-		var result = "let flake = builtins.getFlake " + quotedRoot + "; pkgs = import flake.inputs.nixpkgs { system = \"x86_64-linux\"; config.allowUnfree = true; }; in ";
+		string quotedRoot = JSON.stringify(JSONValue.Text(f"git+file://{self.root}"));
+		string result = f"let flake = builtins.getFlake {quotedRoot}; pkgs = import flake.inputs.nixpkgs \{ system = \"x86_64-linux\"; config.allowUnfree = true; \}; in ";
 		if (package) {
-			result = result + "(pkgs.callPackage (builtins.toPath " + JSONValue.makeString(self.directory + "/nix/package.nix").stringify() + ") { inherit (pkgs) makeWrapper rsync unzip; })";
-			return attr.isEmpty() ? result : result + "." + attr;
+			string pkgPath = JSON.stringify(JSONValue.Text(f"{self.directory}/nix/package.nix"));
+			result = f"{result}(pkgs.callPackage (builtins.toPath {pkgPath}) \{ inherit (pkgs) makeWrapper rsync unzip; \})";
+			return attr.isEmpty ? result : f"{result}.{attr}";
 		}
-		return result + "pkgs." + attr;
+		return f"{result}pkgs.{attr}";
 	}
 
 	public string nixPath(string attr, bool package = true, bool evaluate = false) {
-		var args = evaluate ? ["eval", "--raw", "--impure", "--expr", self.expression(attr, package)] : ["build", "--no-link", "--print-out-paths", "--impure", "--expr", self.expression(attr, package)];
-		var lines = Strings.split(self.execute("nix", args, true).trimmed(), "\n");
-		if (lines.isEmpty() || lines.get(lines.length - 1).isEmpty()) { throw "Nix returned no path"; }
-		return lines.get(lines.length - 1);
+		Vector<string> args = evaluate ? ["eval", "--raw", "--impure", "--expr", self.expression(attr, package)] : ["build", "--no-link", "--print-out-paths", "--impure", "--expr", self.expression(attr, package)];
+		Vector<string> outLines = self.execute("nix", args, collect = true).stdout.trim().split("\n");
+		if (outLines.isEmpty || outLines[outLines.length - 1].isEmpty) {
+			throw StateError("Nix returned no path");
+		}
+		return outLines[outLines.length - 1];
 	}
 
-	class bool same(string left, string right) {
-		if (left.isEmpty()) { return false; }
-		var resolved = FileSystem.realPath(left);
-		return !resolved.isEmpty() && resolved == FileSystem.realPath(right);
+	public static string realPathOrEmpty(string path) {
+		try {
+			return File.realPath(path);
+		} catch (IError ignored) {
+			return "";
+		}
 	}
 
-	class bool exists(string path) { return FileSystem.exists(path) || FileSystem.isSymlink(path); }
+	public static bool isDir(string path) {
+		try {
+			return File.info(path).isDirectory;
+		} catch (IError ignored) {
+			return false;
+		}
+	}
+
+	public static bool isFile(string path) {
+		try {
+			return File.info(path).isFile;
+		} catch (IError ignored) {
+			return false;
+		}
+	}
+
+	public static bool same(string left, string right) {
+		if (left.isEmpty) {
+			return false;
+		}
+		string resolved = ProtonContext.realPathOrEmpty(left);
+		return !resolved.isEmpty && resolved == ProtonContext.realPathOrEmpty(right);
+	}
+
+	public static bool exists(string path) {
+		return File.exists(path) || File.isSymlink(path);
+	}
+
+	public static void removeIfExists(string path) {
+		if (ProtonContext.exists(path)) {
+			try {
+				File.remove(path);
+			} catch (IError ignored) {}
+		}
+	}
 
 	public void copy(string source, string destination) {
-		FileSystem.mkdirp(PathTools.dirname(destination));
-		if (ProtonContext.same(source, destination)) { self.execute("chmod", ["u+w", destination]); return; }
-		if (FileSystem.exists(destination)) { self.execute("chmod", ["u+w", destination]); }
+		Directory.createAll(Path.parent(destination));
+		if (ProtonContext.same(source, destination)) {
+			self.execute("chmod", ["u+w", destination]);
+			return;
+		}
+		if (File.exists(destination)) {
+			self.execute("chmod", ["u+w", destination]);
+		}
 		self.execute("cp", ["--preserve=mode,timestamps", "--", source, destination]);
 		self.execute("chmod", ["u+w", destination]);
 	}
 
 	public void link(string target) {
-		FileSystem.mkdirp(PathTools.dirname(self.tool()));
-		if (ProtonContext.exists(self.tool()) && FileSystem.removeFile(self.tool()) != 0) { throw "Cannot replace active Proton symlink"; }
-		if (FileSystem.symlink(target, self.tool()) != 0) { throw "Cannot create active Proton symlink"; }
-		print(self.tool() + " -> " + FileSystem.realPath(self.tool()));
+		Directory.createAll(Path.parent(self.tool()));
+		if (ProtonContext.exists(self.tool())) {
+			File.remove(self.tool());
+		}
+		File.symlink(target, self.tool());
+		Console.print(f"{self.tool()} -> {ProtonContext.realPathOrEmpty(self.tool())}");
 	}
 
-	class Vector<string> lines(string text) {
-		Vector<string> result = []; for line in Strings.split(text, "\n") { if (!line.isEmpty()) { result.push(line); } } return result;
+	public static Vector<string> lines(string text) {
+		Vector<string> result = [];
+		for line in text.split("\n") {
+			if (!line.isEmpty) {
+				result.push(line);
+			}
+		}
+		return result;
 	}
 }
