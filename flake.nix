@@ -27,6 +27,17 @@
 
       checks.${system} = {  # the tool itself is built by .github/ci/local.json's job `build`
         unit-tools = import ./tests/tools { inherit pkgs inputs; };
+        format = pkgs.runCommand "proton-format-check" {
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "btrc") ./.;
+          };
+        } ''
+          export HOME="$TMPDIR"
+          cd "$src"
+          ${btrc.packages.${system}.btrc-format}/bin/btrc-format --check src/*.btrc tests/tools/*.btrc tests/tools/integration/*.btrc tests/tools/fixture/*.btrc
+          touch "$out"
+        '';
         unit-pdb = import ./tests/pdb { inherit pkgs; };
         unit-ge-sequence = import ./tests/ge-sequence { inherit pkgs; proton = self.packages.${system}.proton; };
       };

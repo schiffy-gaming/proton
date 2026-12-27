@@ -35,10 +35,10 @@ EOF
 
   commonPackages = with pkgs; [
     tools
-    btrcPackages.btrc-build-shell
-    btrcPackages.btrc-format-shell
+    btrcPackages.btrc-build
+    btrcPackages.btrc-format
+    btrcPackages.btrc-test
     btrcPackages.btrcpy
-    btrcPackages.btrc-native-plan
     autoconf
     automake
     bison

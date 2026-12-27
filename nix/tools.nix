@@ -10,7 +10,8 @@
 (btrc.lib.buildPackage pkgs) {
   name = "proton-tools";
   src = ../src;
-  programs.proton-tools = "Main.btrc";
+  package = ".";
+  binName = "proton-tools";
   runtimeInputs = [ pkgs.nix pkgs.git pkgs.rsync pkgs.coreutils pkgs.diffutils ];
   postInstall = ''
     for command in dev build install; do

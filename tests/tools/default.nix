@@ -1,16 +1,21 @@
 { pkgs, inputs }:
 let
+  src = pkgs.lib.fileset.toSource {
+    root = ../..;
+    fileset = pkgs.lib.fileset.intersection
+      (pkgs.lib.fileset.unions [ ../../src ./. ])
+      (pkgs.lib.fileset.fileFilter (
+        file: file.hasExt "btrc" || file.hasExt "c" || file.hasExt "h" || file.name == "btrc.toml" || file.name == "btrc.lock"
+      ) ../..);
+  };
   programs = (inputs.btrc.lib.buildPackage pkgs) {
     name = "proton-tools-contract-tests";
-    src = (import ../lib/test-source.nix { inherit pkgs inputs; }) {
-      root = ../..;
-      fileset = pkgs.lib.fileset.unions [ ../../src ./ToolsTests.btrc ./Integration.btrc ./CommandFixture.btrc ./btrc.toml ./btrc.lock ];
-    };
-    programs = {
-      proton-tools = "src/Main.btrc";
-      proton-tools-test = "tests/tools/ToolsTests.btrc";
-      proton-tools-integration = "tests/tools/Integration.btrc";
-      proton-command-fixture = "tests/tools/CommandFixture.btrc";
+    inherit src;
+    packages = {
+      proton-tools = "src";
+      proton-tools-test = "tests/tools";
+      proton-tools-integration = "tests/tools/integration";
+      proton-command-fixture = "tests/tools/fixture";
     };
   };
 in pkgs.runCommand "proton-tools-contract-check" {
