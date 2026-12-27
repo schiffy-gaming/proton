@@ -33,7 +33,6 @@
             fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "btrc") ./.;
           };
         } ''
-          export HOME="$TMPDIR"
           cd "$src"
           ${btrc.packages.${system}.btrc-format}/bin/btrc-format --check src/*.btrc tests/tools/*.btrc tests/tools/integration/*.btrc tests/tools/fixture/*.btrc
           touch "$out"
